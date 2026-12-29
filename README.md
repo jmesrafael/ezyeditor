@@ -2,6 +2,10 @@
 
 Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It works offline, on your own device: photos are never uploaded.
 
+## [Download the latest Android app (APK)](https://github.com/jmesrafael/ezyeditor/raw/main/dist/ezyeditor.apk)
+
+0.4 MB, for Android 10 or newer. This link always gives the newest version. Install it over the old one: your photos and edits stay.
+
 ## What works now
 
 | Menu | Functions |
@@ -23,7 +27,7 @@ Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It w
 
 ## Android app
 
-Download [`dist/ezyeditor.apk`](dist/ezyeditor.apk) on the phone and open it. Android asks once to allow installing from the browser or file app. The app has no internet permission. How it is built: [android/README.md](android/README.md).
+[Download the APK](https://github.com/jmesrafael/ezyeditor/raw/main/dist/ezyeditor.apk) on the phone and open it. Android asks once to allow installing from the browser or file app. The app has no internet permission. How it is built: [android/README.md](android/README.md).
 
 - **Tap a tool again** to close its sliders and see more of the photo.
 - **Double-tap a slider** to reset it. **Hold the photo** to see the original.

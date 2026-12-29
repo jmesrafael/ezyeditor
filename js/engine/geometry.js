@@ -90,3 +90,13 @@ export function outputSize(s, W, H) {
   const [OW, OH] = turned(s, W, H);
   return [Math.max(1, Math.round(OW * s.crop.w)), Math.max(1, Math.round(OH * s.crop.h))];
 }
+
+/** Between the frame and the original photo, lens distortion included. Used by masks and pickers. */
+export function photoMap(s, W, H) {
+  const m = frameToSource(s, W, H), back = inv(m), A = W / H, D = -(s.distortion || 0) / 100 * 0.28;
+  const bend = (x, y) => { const k = 1 + D * ((((x - 0.5) * A) ** 2 + (y - 0.5) ** 2) * 4 / (A * A + 1) - (D > 0 ? 1 : 0)); return [0.5 + (x - 0.5) * k, 0.5 + (y - 0.5) * k]; };
+  return {
+    toPhoto: (u, v) => { const [x, y] = apply(m, u, v); return bend(x, y); },
+    toFrame: (x, y) => { let p = x, q = y; for (let i = 0; D && i < 12; i++) { const [a, b] = bend(p, q); p += x - a; q += y - b; } return apply(back, p, q).slice(0, 2); },
+  };
+}

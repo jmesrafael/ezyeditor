@@ -1,7 +1,7 @@
 // Photo library: add, choose, paste edits to many, albums, ratings.
-import { app, addFiles, removePhotos, thumbUrl, isEdited, pasteToMany, setMany, savePhoto } from '../app.js';
+import { app, addFiles, removePhotos, thumbUrl, isEdited, pasteToMany, setMany, savePhoto, backup, restore, deliver, fileOf } from '../app.js';
 import { clone, defaults } from '../settings.js';
-import { h, icon, tool, chip, toast, menu, sheet, ask, confirmSheet } from './dom.js';
+import { h, icon, iconButton, tool, chip, toast, menu, sheet, ask, confirmSheet, size } from './dom.js';
 import { stars } from './sheets.js';
 import { saveSheet } from './save.js';
 
@@ -14,6 +14,25 @@ export class Library {
     addEventListener('dragover', (e) => e.preventDefault());
     addEventListener('drop', (e) => { e.preventDefault(); if (!root.hidden) this.add([...e.dataTransfer.files]); });
     addEventListener('paste', (e) => { if (!root.hidden && e.clipboardData?.files.length) this.add([...e.clipboardData.files]); });
+  }
+  /** Backup file: photos, edits, versions, albums and presets. */
+  async backup(list) {
+    try {
+      const blob = await backup(list, (i, n) => toast(`Backing up: ${i + 1} of ${n}`, 60000));
+      await deliver([fileOf(blob, `ezyeditor backup ${new Date().toISOString().slice(0, 10)}`, 'zip')], false); toast(`Backup saved, ${size(blob.size)}`, 3500);
+    } catch (e) { console.error(e); toast('Backup failed: ' + e.message, 6000); }
+  }
+  async restore(file) {
+    try {
+      toast('Reading the backup…', 60000); const r = await restore(file, (i, n) => toast(`Restoring: ${i + 1} of ${n}`, 60000)); this.render();
+      toast([`${count(r.photos.length, 'photo')} and ${count(r.presets.length, 'preset')} restored`, r.skipped && `${r.skipped} already here`, r.lost && `${r.lost} missing in the file`].filter(Boolean).join(', '), 5000);
+    } catch (e) { console.error(e); toast(e.message, 5000); }
+  }
+  options() {
+    const pick = h('input', { type: 'file', accept: '.zip', onchange: () => pick.files[0] && this.restore(pick.files[0]) });
+    menu('ezyeditor', [
+      { icon: 'save', name: 'Back up all photos and presets', disabled: !app.photos.length && !app.presets.length, run: () => this.backup() },
+      { icon: 'import', name: 'Restore a backup', run: () => pick.click() }]);
   }
   show() { this.root.hidden = false; this.render(); }
   openPhoto(p) { this.root.hidden = true; app.screens.editor.open(p); }
@@ -40,7 +59,7 @@ export class Library {
     const everyone = () => { const all = list.every((p) => this.sel.has(p.id)); for (const p of list) { if (all) this.sel.delete(p.id); else this.sel.add(p.id); } this.render(); };
     this.root.replaceChildren(...[
       this.selecting ? h('div', { class: 'bar' }, text('Cancel', () => this.stop()), h('div', { class: 'grow' }, n ? `${n} selected` : 'Select photos'), text('All', everyone))
-        : h('div', { class: 'bar' }, h('div', { class: 'grow brand' }, 'ezy', h('b', {}, 'editor')), any && text('Select', () => { this.selecting = true; this.render(); })),
+        : h('div', { class: 'bar' }, h('div', { class: 'grow brand' }, 'ezy', h('b', {}, 'editor')), any && text('Select', () => { this.selecting = true; this.render(); }), iconButton('more', 'Backup and restore', () => this.options())),
       any && h('div', { class: 'chips' }, names.map((x) => chip(x.replace('album:', ''), x === this.filter, () => { this.filter = x; this.render(); }))),
       list.length ? h('div', { class: 'grid' }, list.map((p) => this.cell(p)))
         : h('div', { class: 'empty' }, h('h1', {}, any ? 'Nothing here yet' : 'Edit your first photo'), h('p', {}, any ? 'No photos match this view.' : 'Your photos stay on this device. Nothing is uploaded.'), !any && h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose photos')),
@@ -74,6 +93,6 @@ export class Library {
     const rate = () => { const s = sheet('Rate photos'); s.body.append(stars({ rating: 0 }, async (r) => { for (const p of list) { p.rating = r; await savePhoto(p); } s.close(); this.stop(); })); };
     const reset = async () => { if (!await confirmSheet('Reset edits?', `All edits on ${count(list.length, 'photo')} will be cleared.`, 'Reset')) return; await setMany(list, list.map(() => defaults())); this.stop(); toast('Edits cleared'); };
     const remove = async () => { if (!await confirmSheet('Delete photos?', `${count(list.length, 'photo')} will be removed from ezyeditor, with the edits. The files in your gallery or folders are not touched.`, 'Delete')) return; await removePhotos(list); this.stop(); };
-    menu(`${list.length} selected`, [{ icon: 'star', name: 'Rate', run: rate }, { icon: 'reset', name: 'Reset edits', run: reset }, { icon: 'trash', name: 'Delete from ezyeditor', danger: true, run: remove }]);
+    menu(`${list.length} selected`, [{ icon: 'star', name: 'Rate', run: rate }, { icon: 'reset', name: 'Reset edits', run: reset }, { icon: 'import', name: 'Back up', run: () => this.backup(list) }, { icon: 'trash', name: 'Delete from ezyeditor', danger: true, run: remove }]);
   }
 }

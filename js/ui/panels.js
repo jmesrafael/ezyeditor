@@ -1,7 +1,9 @@
 // Sliders and the special controls: Light Curve, Color Mix and Color Grading.
 import { defaults, COLORS } from '../settings.js';
 import { curveTable } from '../engine/engine.js';
-import { h } from './dom.js';
+import { PROFILES } from '../profiles.js';
+import { WHITES } from '../tools/white.js';
+import { h, chip, iconButton } from './dom.js';
 
 // [setting, label, min, max, step, belongs to the slider above?]
 export const PANELS = {
@@ -12,11 +14,13 @@ export const PANELS = {
     ['grain', 'Grain', 0, 100, 1], ['grainSize', 'Size', 0, 100, 1, 1], ['grainRough', 'Roughness', 0, 100, 1, 1]],
   detail: [['sharpen', 'Sharpening', 0, 150, 1], ['sharpRadius', 'Radius', 0.5, 3, 0.1, 1], ['sharpDetail', 'Detail', 0, 100, 1, 1], ['sharpMask', 'Masking', 0, 100, 1, 1],
     ['noise', 'Noise Reduction', 0, 100, 1], ['noiseDetail', 'Detail', 0, 100, 1, 1], ['noiseContrast', 'Contrast', 0, 100, 1, 1],
-    ['colorNoise', 'Color Noise Reduction', 0, 100, 1], ['colorNoiseDetail', 'Detail', 0, 100, 1, 1], ['colorNoiseSmooth', 'Smoothness', 0, 100, 1, 1]],
+    ['colorNoise', 'Color Noise Reduction', 0, 100, 1], ['colorNoiseDetail', 'Detail', 0, 100, 1, 1], ['colorNoiseSmooth', 'Smoothness', 0, 100, 1, 1],
+    ['lensBlur', 'Lens Blur', 0, 100, 1], ['lensFocus', 'Focus (0 is automatic)', 0, 100, 1, 1], ['lensRange', 'Sharp area', 0, 100, 1, 1]],
   optics: [['fringe', 'Remove Chromatic Aberration', 0, 100, 1], ['distortion', 'Lens Distortion', -100, 100, 1], ['lensVignette', 'Lens Vignetting', -100, 100, 1]],
   geometry: [['geoVertical', 'Vertical', -100, 100, 1], ['geoHorizontal', 'Horizontal', -100, 100, 1], ['geoRotate', 'Rotate', -10, 10, 0.1], ['geoAspect', 'Aspect', -100, 100, 1], ['geoScale', 'Scale', 50, 150, 1], ['geoX', 'X Offset', -100, 100, 1], ['geoY', 'Y Offset', -100, 100, 1]],
 };
-const TRACK = {
+export const TRACK = {
+  hue: 'linear-gradient(90deg,#3cc,#36c,#a3c,#c33,#cc3,#3c3,#3cc)',
   temp: 'linear-gradient(90deg,#3b7de8,#777,#e8c23b)', tint: 'linear-gradient(90deg,#3bbd55,#777,#d153d1)',
   saturation: 'linear-gradient(90deg,#666,#c55,#cb5,#5b6,#5ac,#75c)', vibrance: 'linear-gradient(90deg,#666,#a77,#aa7,#7a8,#79a,#87a)',
 };
@@ -49,6 +53,18 @@ export function slider(ed, [key, label, min, max, step, sub], hooks = {}) {
     label, min, max, step, sub, value: ed.s[key], start: defaults()[key], track: TRACK[key], begin: hooks.begin,
     live: (v) => { ed.s[key] = v; hooks.live?.(); ed.redraw(); }, done: () => ed.commit(),
   });
+}
+
+/** Profile, and White Balance with Auto and the picker. */
+export function colorBase(ed) {
+  const s = ed.s, set = (x) => { Object.assign(ed.s, x); ed.commit(); ed.render(); ed.redraw(); }, isOn = ([, t, i]) => s.temp === t && s.tint === i;
+  return [
+    h('div', { class: 'head' }, 'Profile'),
+    h('div', { class: 'chips flat' }, Object.entries(PROFILES).map(([id, p]) => chip(p.name, s.profile === id, () => set({ profile: id, profileAmount: 100 })))),
+    s.profile !== 'color' && range({ label: 'Profile amount', min: 0, max: 200, step: 1, value: s.profileAmount, start: 100, live: (v) => { ed.s.profileAmount = v; ed.redraw(); }, done: () => ed.commit() }),
+    h('div', { class: 'head' }, 'White balance', iconButton('picker', 'Pick a spot that should be grey or white', () => ed.pick('white'), { class: 'icon' + (ed.picking === 'white' ? ' lit' : '') })),
+    h('div', { class: 'chips flat' }, chip('Auto', false, () => set(ed.autoWhite())), WHITES.map((w) => chip(w[0], isOn(w), () => set({ temp: w[1], tint: w[2] }))), !WHITES.some(isOn) && chip('Custom', true, () => {})),
+  ];
 }
 
 /** Follows one finger or the mouse until it is lifted. */

@@ -2,6 +2,7 @@
 import { Engine } from './engine/engine.js';
 import { cropForAspect, fitCrop } from './engine/geometry.js';
 import { defaults, merge, same, clone } from './settings.js';
+import { rastersFor, turnMasks } from './masks.js';
 import * as db from './store/db.js';
 
 export const app = { photos: [], presets: [], favorites: new Set(), clipboard: null, screens: {} };
@@ -47,9 +48,25 @@ let queue = Promise.resolve();
 /** Runs background jobs one after the other, so they never share the engine. */
 export const inTurn = (job) => { const r = queue.then(job, job); queue = r.catch(() => {}); return r; };
 
+/** Gets the AI pictures that masks and Lens Blur need: from storage, or made now on this device. */
+export async function loadRasters(p, settings, bitmap, engine, { all = false, onprogress, current = () => true } = {}) {
+  for (const [key, part] of rastersFor(settings, all)) {
+    if (engine.rasters.has(key)) continue;
+    let pic = await db.get('files', p.id + '/' + key);
+    if (!pic) {
+      const ai = await import('./ai/ai.js'), say = (x) => onprogress?.(key, x); say({ stage: 'run' });
+      const r = key === 'subject' ? await ai.subjectMask(bitmap, say) : key === 'sky' ? await ai.skyMask(bitmap, say) : key === 'depth' ? await ai.depthMap(bitmap, say) : await ai.objectMask(bitmap, { box: part.box, points: part.points }, say);
+      pic = { data: r.data, width: r.width, height: r.height }; await db.put('files', pic, p.id + '/' + key);
+    }
+    if (!current()) return;
+    engine.setRaster(key, pic);
+  }
+}
+
 export const refreshThumb = (p) => inTurn(async () => {
   const blob = await db.get('files', p.id); if (!blob) return;
-  const b = await decode(blob, 900), e = background(); e.setImage(b); b.close();
+  const b = await decode(blob, 900), e = background(); e.setImage(b);
+  try { await loadRasters(p, p.settings, b, e); } catch (x) { console.warn('AI mask', x); } finally { b.close(); }
   p.thumb = await toBlob(e.thumb(p.settings, 420)); if (p.url) URL.revokeObjectURL(p.url); p.url = null; await savePhoto(p);
 });
 export const thumbUrl = (p) => p.url ??= p.thumb ? URL.createObjectURL(p.thumb) : '';
@@ -91,7 +108,7 @@ export async function addFiles(files, album) {
   return { added, failed, presets };
 }
 export async function removePhotos(list) {
-  for (const p of list) { await db.del('photos', p.id); await db.del('files', p.id); if (p.url) URL.revokeObjectURL(p.url); }
+  for (const p of list) { await db.del('photos', p.id); await db.del('files', p.id); await db.delAll('files', p.id + '/'); if (p.url) URL.revokeObjectURL(p.url); }
   app.photos = app.photos.filter((p) => !list.includes(p));
 }
 
@@ -109,11 +126,25 @@ export async function removePreset(p) { await db.del('presets', p.id); app.prese
 export async function makeDng(p, bitmap, engine, { long = 0, settings = p.settings } = {}) {
   const { writeDng } = await import('./presets/dng.js');
   const px = rawPixels(bitmap, settings.rot90, long), small = engine.thumb(settings, 1280), jpg = new Uint8Array(await (await toBlob(small, 'image/jpeg', 0.88)).arrayBuffer());
-  const s = { ...clone(settings), rot90: 0 };
+  const s = { ...clone(settings), rot90: 0, masks: clone(turnMasks(settings.masks, settings.rot90, bitmap.width, bitmap.height)) };
   return new Blob([writeDng({ data: px.data, width: px.width, height: px.height, settings: s, name: p.name, previewJpeg: jpg, previewWidth: small.width, previewHeight: small.height })], { type: 'image/x-adobe-dng' });
 }
 
-const MIME = { jpg: 'image/jpeg', png: 'image/png', dng: 'image/x-adobe-dng', xmp: 'application/rdf+xml' };
+/** Everything (or the chosen photos) in one file, and back again. */
+export async function backup(photos = app.photos, progress) {
+  const { makeBackup } = await import('./store/backup.js');
+  return makeBackup(photos, app.presets, app.favorites, progress);
+}
+export async function restore(file, progress) {
+  const { restoreBackup } = await import('./store/backup.js');
+  const r = await restoreBackup(file, { photos: new Set(app.photos.map((p) => p.id)), presets: new Set(app.presets.map((p) => p.id)) }, progress);
+  app.photos = [...app.photos, ...r.photos].sort((a, b) => b.added - a.added); app.presets = [...app.presets, ...r.presets].sort((a, b) => b.added - a.added);
+  r.favorites.forEach((id) => app.favorites.add(id)); await saveFavorites(); if (r.photos.length) db.keep();
+  for (const p of r.photos) if (!p.thumb) await refreshThumb(p);
+  return r;
+}
+
+const MIME = { jpg: 'image/jpeg', png: 'image/png', dng: 'image/x-adobe-dng', xmp: 'application/rdf+xml', zip: 'application/zip' };
 export const fileOf = (blob, name, ext) => new File([blob], name.replace(/[\\/:*?"<>|]+/g, '-') + '.' + ext, { type: MIME[ext] });
 export function download(file) { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); }
 export const canShare = (files) => { try { return matchMedia('(pointer:coarse)').matches && !!navigator.canShare?.({ files }); } catch { return false; } };

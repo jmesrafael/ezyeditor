@@ -1,5 +1,5 @@
 // Save sheet: JPG, PNG or DNG, social media sizes, small files, preview.
-import { db, decode, background, inTurn, makeDng, fileOf, deliver, canShare, toBlob } from '../app.js';
+import { db, decode, background, inTurn, loadRasters, makeDng, fileOf, deliver, canShare, toBlob } from '../app.js';
 import { TEMPLATES, planSize } from '../save/fit.js';
 import { h, sheet, chip, toast, size } from './dom.js';
 
@@ -59,7 +59,7 @@ export function saveSheet(photos, ed) {
   async function make() {
     const id = run;
     try {
-      let r;
+      let r; await ed.needs(); if (closed || id !== run) return;
       if (choice.format === 'dng') {
         const blob = await makeDng(ed.photo, ed.bitmap, ed.engine, { long: dngLong(), settings: ed.s }), W = ed.bitmap.width, H = ed.bitmap.height, k = dngLong() ? Math.min(1, dngLong() / Math.max(W, H)) : 1;
         const [w, ht] = [Math.round(W * k), Math.round(H * k)]; r = { file: fileOf(blob, ed.photo.name, 'dng'), width: ed.s.rot90 & 1 ? ht : w, height: ed.s.rot90 & 1 ? w : ht };
@@ -80,6 +80,7 @@ export function saveSheet(photos, ed) {
   async function render(p) {
     const e = background(), b = await decode(await db.get('files', p.id), Math.min(8192, e.maxTex)); e.setImage(b);
     try {
+      await loadRasters(p, p.settings, b, e);
       if (choice.format === 'dng') return fileOf(await makeDng(p, b, e, { long: dngLong() }), p.name, 'dng');
       return (await finish(e.full(p.settings), p.name)).file;
     } finally { b.close(); e.trim(); }

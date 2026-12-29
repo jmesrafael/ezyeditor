@@ -2,6 +2,8 @@
 // inside a DNG, and old .lrtemplate files). Works in browsers and in Node, so
 // it has its own small XML reader instead of DOMParser.
 import { COLORS, defaults, same } from '../settings.js';
+import { cleanMasks } from '../masks.js';
+import { PROFILES, withProfile } from '../profiles.js';
 
 const CRS = 'http://ns.adobe.com/camera-raw-settings/1.0/';
 const EZED = 'https://ezyeditor.app/ns/1.0/';
@@ -71,6 +73,7 @@ const OWN = [['glow', 'Glow'], ['fringe', 'Fringe'], ['rot90', 'Rot90'], ['aspec
 const RANGES = Object.fromEntries(SCALARS.map(([k, , lo, hi]) => [k, [lo, hi]]));
 Object.assign(RANGES, {
   temp: [-100, 100], tint: [-100, 100], glow: [-100, 100], fringe: [0, 100], angle: [-45, 45],
+  profileAmount: [0, 200], lensBlur: [0, 100], lensFocus: [0, 100], lensRange: [0, 100],
 });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -107,6 +110,10 @@ export function sanitize(input) {
       if (Array.isArray(v) && v.some(isNum)) out[k] = COLORS.map((_, i) => (isNum(v[i]) ? clamp(v[i], -100, 100) : 0));
     } else if (k === 'rot90') {
       if (isNum(v)) out[k] = ((Math.round(v) % 4) + 4) % 4;
+    } else if (k === 'masks') {
+      out[k] = cleanMasks(v);
+    } else if (k === 'profile') {
+      if (Object.hasOwn(PROFILES, v)) out[k] = v;
     } else if (k === 'aspect') {
       if (typeof v === 'string' && /^[\w:.\/ -]{1,24}$/.test(v)) out[k] = v;
     } else if (k === 'crop') {
@@ -179,7 +186,8 @@ function fmt(v, decimals, signed) {
 }
 
 // Returns { AdobeKey: 'text' } with the tone curve as a list of 'x, y'
-function toCrs(s, { forDng, size }) {
+function toCrs(settings, { forDng, size }) {
+  const s = withProfile(settings); // Adobe does not know our profiles: write what they do
   const out = {}, has = (k) => s[k] !== undefined;
   if (has('temp') || has('tint') || forDng) {
     const temp = s.temp || 0, tint = s.tint || 0;
@@ -387,6 +395,8 @@ function reconcile(ours, crs, ctx) {
   for (const k of Object.keys(theirs)) {
     const before = expected[k] ?? d[k];
     if (close(theirs[k], before, TOLERANCE[k] ?? 1e-6)) continue;
+    // The Adobe values have our profile worked in, so it must not be added again
+    if (ours.profile && ours.profile !== 'color') return reconcile({ ...ours, ...expected, profile: 'color' }, crs, ctx);
     out[k] = theirs[k];
     if (k === 'crop' && 'aspect' in out) out.aspect = same(theirs.crop, d.crop) ? d.aspect : 'custom';
   }

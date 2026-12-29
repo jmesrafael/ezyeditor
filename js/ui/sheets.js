@@ -58,6 +58,7 @@ export async function versionsSheet(ed, create = false) {
   const row = (n, note, st, version) => h('div', { class: 'check' },
     h('button', { type: 'button', style: { flex: '1', 'text-align': 'left', 'min-height': '44px' }, onclick: () => { ed.replace(st); s.close(); toast(n + ' applied'); } }, n, h('div', { class: 'note', style: { margin: '0' } }, note)),
     same(st, ed.s) && h('small', {}, 'now'),
+    version && iconButton('pencil', 'Rename ' + n, async () => { s.close(); const v = await ask('Rename version', version.name); if (v) { version.name = v; await savePhoto(p); } versionsSheet(ed); }),
     version && iconButton('trash', 'Delete ' + n, async () => { p.versions = p.versions.filter((v) => v !== version); await savePhoto(p); s.close(); versionsSheet(ed); }));
   s.body.append(...p.versions.map((v) => row(v.name, new Date(v.at).toLocaleString(), v.settings, v)), row('Original', 'The photo without edits', defaults()),
     h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'button', onclick: async () => { s.close(); await add(); } }, 'Create version')));

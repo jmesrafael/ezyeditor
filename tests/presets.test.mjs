@@ -1,4 +1,6 @@
 // node --test tests/presets.test.mjs
+import { newMask, newPart, blankAdj, cleanMasks, MAX_MASKS } from '../js/masks.js';
+import { withProfile } from '../js/profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { clone, defaults } from '../js/settings.js';
@@ -54,14 +56,40 @@ function photo(width, height) {
 const fakeJpeg = (w, h, sof = 0xC0) => new Uint8Array([
   0xFF, 0xD8, 0xFF, sof, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
 
-test('EDIT covers every setting', () => {
-  assert.deepEqual(Object.keys(EDIT).sort(), Object.keys(defaults()).sort());
-  for (const k of Object.keys(EDIT)) assert.notDeepEqual(EDIT[k], defaults()[k], k);
+// Settings Adobe has no simple field for. They travel in our exact copy.
+const FULL = {
+  ...EDIT, profile: 'film', profileAmount: 60, lensBlur: 40, lensFocus: 70, lensRange: 30,
+  masks: [{ ...newMask('radial', [], { cx: 0.25, angle: 12 }), name: 'Face', invert: true, amount: 80, adj: { ...blankAdj(), exposure: 0.55, noise: 20 } },
+    { ...newMask('subject'), parts: [newPart('subject'), newPart('brush', 'subtract', { strokes: [{ size: 0.05, feather: 30, flow: 80, erase: false, pts: [[0.1, 0.2], [0.15, 0.25]] }] }),
+      newPart('color', 'intersect', { samples: [[10, 200, 30]] }), newPart('object', 'add', { box: [0.1, 0.1, 0.5, 0.6], points: [[0.2, 0.3, 1]] })] }],
+};
+
+test('FULL covers every setting', () => {
+  assert.deepEqual(Object.keys(FULL).sort(), Object.keys(defaults()).sort());
+  for (const k of Object.keys(FULL)) assert.notDeepEqual(FULL[k], defaults()[k], k);
+});
+
+test('profiles: worked into the Adobe values, black and white stays black and white', () => {
+  const read = (s) => xmpToSettings(adobeOnly(settingsToXmp(s, { name: 'x' }))).settings;
+  assert.equal(read({ profile: 'mono', saturation: 60 }).saturation, -100);
+  assert.equal(read({ profile: 'vivid', profileAmount: 50, contrast: 10 }).contrast, 18);
+  assert.deepEqual(withProfile({ profile: 'color', contrast: 5 }), { profile: 'color', contrast: 5 });
+  // changed in Lightroom afterwards: the profile must not be added a second time
+  const x = settingsToXmp({ ...defaults(), profile: 'vivid' }, { forDng: true }).replace(/crs:Contrast2012="[^"]*"/, 'crs:Contrast2012="+40"'), s = xmpToSettings(x).settings;
+  assert.equal(s.profile, 'color'); assert.equal(s.contrast, 40); assert.equal(s.vibrance, 28);
+});
+
+test('masks from files: junk is dropped, numbers stay in range', () => {
+  assert.deepEqual(cleanMasks('x'), []); assert.deepEqual(cleanMasks([null, 5, {}, { parts: [] }, { parts: [{ type: 'constructor' }] }]), []);
+  const [m] = cleanMasks([{ name: 'A\u0000b', amount: 1e9, parts: [{ type: 'linear', op: 'subtract', x1: 'a', y1: -99 }, { type: 'brush', strokes: [{ size: -1, pts: [[0, 0], ['x', 1], [9, 9]] }, 3] }], adj: { exposure: 99, evil: 1 } }]);
+  assert.equal(m.name, 'Ab'); assert.equal(m.amount, 200); assert.equal(m.parts[0].op, 'add'); assert.equal(m.parts[0].y1, -3); assert.equal(m.adj.exposure, 4); assert.ok(!('evil' in m.adj));
+  assert.deepEqual(m.parts[1].strokes[0].pts, [[0, 0], [2, 2]]); assert.equal(m.parts[1].strokes[0].size, 0.001);
+  assert.equal(cleanMasks(Array(50).fill({ parts: [{ type: 'sky' }] })).length, MAX_MASKS);
 });
 
 test('each setting alone round-trips exactly, as preset and as photo XMP', () => {
   for (const forDng of [false, true]) {
-    for (const source of [EDIT, defaults()]) {
+    for (const source of [FULL, defaults()]) {
       for (const k of Object.keys(source)) {
         const r = xmpToSettings(settingsToXmp({ [k]: source[k] }, { name: 'One', forDng }));
         assert.deepEqual(r, { name: 'One', settings: { [k]: source[k] } }, k);
@@ -72,8 +100,8 @@ test('each setting alone round-trips exactly, as preset and as photo XMP', () =>
 
 test('all settings together round-trip exactly, also fractions and a difficult name', () => {
   const name = 'Lola\'s <"warm"> & émotion 夕日 📷';
-  const odd = { ...clone(EDIT), exposure: 0.123456789, contrast: 12.5, temp: 33.3, curve: [[0, 0], [100.25, 90.5], [255, 255]], crop: { x: 0.1, y: 1 / 3, w: 0.9, h: 2 / 3 } };
-  for (const s of [EDIT, defaults(), odd]) {
+  const odd = { ...clone(FULL), exposure: 0.123456789, contrast: 12.5, temp: 33.3, curve: [[0, 0], [100.25, 90.5], [255, 255]], crop: { x: 0.1, y: 1 / 3, w: 0.9, h: 2 / 3 } };
+  for (const s of [FULL, defaults(), odd]) {
     for (const o of [{}, { forDng: true }, { forDng: true, width: 4000, height: 3000 }]) {
       assert.deepEqual(xmpToSettings(settingsToXmp(s, { name, ...o })), { name, settings: s });
     }
@@ -195,7 +223,7 @@ test('lrtemplate', () => {
 });
 
 test('junk and cut-off input never throws and never hangs', () => {
-  const xmp = settingsToXmp(EDIT, { name: 'x', forDng: true });
+  const xmp = settingsToXmp(FULL, { name: 'x', forDng: true });
   const dng = writeDng({ ...photo(40, 30), settings: EDIT });
   const start = Date.now();
   for (const bad of [undefined, null, 5, '', '<', '<a', '<!--', '<rdf:Description crs:', '</', '{}', '\0\0', '<a '.repeat(5000), '<a>'.repeat(50000), '<a b="'.repeat(5000)]) {
@@ -262,8 +290,8 @@ test('DNG structure', () => {
 
 test('DNG round trip: settings, name, preview and pixels', () => {
   const p = photo(301, 203), jpeg = fakeJpeg(120, 80);
-  const r = readDng(writeDng({ ...p, settings: EDIT, name: 'Sunset', previewJpeg: jpeg }));
-  assert.deepEqual(r.settings, EDIT);
+  const r = readDng(writeDng({ ...p, settings: FULL, name: 'Sunset', previewJpeg: jpeg }));
+  assert.deepEqual(r.settings, FULL);
   assert.equal(r.name, 'Sunset');
   assert.deepEqual([r.width, r.height, r.previewWidth, r.previewHeight, r.orientation], [301, 203, 120, 80, 1]);
   assert.deepEqual(r.preview, jpeg);

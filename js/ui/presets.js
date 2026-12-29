@@ -90,7 +90,7 @@ function options(ed, p) {
     { icon: 'star', name: fav ? 'Remove from favorites' : 'Add to favorites', run: () => { if (fav) app.favorites.delete(p.id); else app.favorites.add(p.id); saveFavorites(); ed.render(); } },
     { icon: 'save', name: 'Export as DNG image', run: () => exportPreset(ed, p, 'dng') },
     { icon: 'save', name: 'Export as Lightroom preset (.xmp)', run: () => exportPreset(ed, p, 'xmp') },
-    !p.builtIn && { icon: 'edit', name: 'Rename', run: async () => { const n = await ask('Rename preset', p.name); if (n) { p.name = n; await updatePreset(p); ed.render(); } } },
+    !p.builtIn && { icon: 'pencil', name: 'Rename', run: async () => { const n = await ask('Rename preset', p.name); if (n) { p.name = n; await updatePreset(p); ed.render(); } } },
     !p.builtIn && { icon: 'trash', name: 'Delete', danger: true, run: async () => { if (await confirmSheet('Delete preset?', `"${p.name}" will be removed from this device.`, 'Delete')) { await removePreset(p); ed.applied = null; ed.render(); } } },
   ]);
 }

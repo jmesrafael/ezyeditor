@@ -1,5 +1,5 @@
 // Save sheet: JPG, PNG or DNG, social media sizes, small files, preview.
-import { db, decode, background, inTurn, loadRasters, makeDng, fileOf, deliver, canShare, toBlob } from '../app.js';
+import { db, LIMIT, decode, background, inTurn, makeDng, fileOf, deliver, canShare, toBlob } from '../app.js';
 import { TEMPLATES, planSize } from '../save/fit.js';
 import { h, sheet, chip, toast, size } from './dom.js';
 
@@ -59,7 +59,7 @@ export function saveSheet(photos, ed) {
   async function make() {
     const id = run;
     try {
-      let r; await ed.needs(); if (closed || id !== run) return;
+      let r;
       if (choice.format === 'dng') {
         const blob = await makeDng(ed.photo, ed.bitmap, ed.engine, { long: dngLong(), settings: ed.s }), W = ed.bitmap.width, H = ed.bitmap.height, k = dngLong() ? Math.min(1, dngLong() / Math.max(W, H)) : 1;
         const [w, ht] = [Math.round(W * k), Math.round(H * k)]; r = { file: fileOf(blob, ed.photo.name, 'dng'), width: ed.s.rot90 & 1 ? ht : w, height: ed.s.rot90 & 1 ? w : ht };
@@ -78,9 +78,8 @@ export function saveSheet(photos, ed) {
   }
   /** One photo of many, with its own edit. */
   async function render(p) {
-    const e = background(), b = await decode(await db.get('files', p.id), Math.min(8192, e.maxTex)); e.setImage(b);
+    const e = background(), b = await decode(await db.get('files', p.id), Math.min(LIMIT, e.maxTex)); e.setImage(b);
     try {
-      await loadRasters(p, p.settings, b, e);
       if (choice.format === 'dng') return fileOf(await makeDng(p, b, e, { long: dngLong() }), p.name, 'dng');
       return (await finish(e.full(p.settings), p.name)).file;
     } finally { b.close(); e.trim(); }
@@ -88,13 +87,13 @@ export function saveSheet(photos, ed) {
   async function save(shared) {
     if (busy) return; busy = true; go.disabled = share.disabled = true;
     try {
-      const files = one ? [result.file] : [];
+      let place; const files = one ? [result.file] : [];
       if (!one) for (const [i, p] of photos.entries()) {
         if (closed) return; spin(`Photo ${i + 1} of ${photos.length}`); files.push(await inTurn(() => render(p)));
-        if (!shared) { await deliver([files.pop()], false); await new Promise((r) => setTimeout(r, 350)); }
+        if (!shared) { place = await deliver([files.pop()], false); await new Promise((r) => setTimeout(r, 350)); }
       }
-      if (files.length) await deliver(files, shared);
-      toast(shared ? 'Done' : one ? 'Saved to your downloads' : `${photos.length} photos saved`); s.close();
+      if (files.length) place = await deliver(files, shared);
+      toast(shared ? 'Done' : (one ? 'Saved' : `${photos.length} photos saved`) + (place ? ` in ${place}` : one ? ' to your downloads' : ''), 3500); s.close();
     } catch (e) {
       if (e.name !== 'AbortError') { console.error(e); toast('Saving failed: ' + e.message, 4000); }
       if (!one) view.replaceChildren();

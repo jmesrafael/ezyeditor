@@ -48,13 +48,15 @@ export async function smartQuality(img) {
   const spots = img.width <= n * 1.5 && img.height <= n * 1.5 ? [[0.5, 0.5]] : [[0.5, 0.5], [0.12, 0.15], [0.88, 0.2], [0.2, 0.85], [0.85, 0.88]];
   for (const [u, v] of spots) parts.push(part(img, Math.floor((img.width - w) * u), Math.floor((img.height - h) * v), w, h));
   const fine = async (q) => {
+    let mean = 0, low = 0;
     for (const p of parts) {
       const back = d.decode(await jpeg(p, q), false), s = likeness(p.data, back.data, w, h);
-      if (s.mean < 0.976 || s.low < 0.935) return false;
+      if (s.mean < 0.94) return false; // one part that clearly suffers is enough
+      mean += s.mean / parts.length; low += s.low / parts.length;
     }
-    return true;
+    return mean >= 0.975 && low >= 0.945;
   };
-  let lo = 78, hi = 95;
+  let lo = 78, hi = 90; // above 90 only the size still grows
   if (await fine(lo)) return lo;
   while (hi - lo > 1) { const q = (lo + hi) >> 1; if (await fine(q)) hi = q; else lo = q; }
   return hi;

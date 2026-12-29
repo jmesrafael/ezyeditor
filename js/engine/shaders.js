@@ -58,9 +58,8 @@ void main(){
   if(uKind==0){ vec2 d=(uP.zw-uP.xy)*k; a=1.-smoothstep(0.,1.,dot((s-uP.xy)*k,d)/max(dot(d,d),1e-6)); }
   else if(uKind==1){ vec2 q=(s-uP.xy)*k; float c=cos(uQ.x), n=sin(uQ.x); q=vec2(c*q.x+n*q.y,c*q.y-n*q.x)/max(uP.zw,vec2(1e-4)); a=1.-smoothstep(1.-max(uQ.y,.01),1.,length(q)); }
   else if(uKind==2) a=texture(uRaster,s).r;
-  else if(uKind==3) a=band(texture(uRaster,s).r);
-  else if(uKind==4) a=band(lum(enc(textureLod(uSrc,s,uLod+1.).rgb)));
-  else if(uKind==5){ vec3 c=enc(textureLod(uSrc,s,uLod+1.).rgb); float L=lum(c); vec3 h=(c-L)/(L+.12); float r=mix(.05,.75,uP.x);
+  else if(uKind==3) a=band(lum(enc(textureLod(uSrc,s,uLod+1.).rgb)));
+  else if(uKind==4){ vec3 c=enc(textureLod(uSrc,s,uLod+1.).rgb); float L=lum(c); vec3 h=(c-L)/(L+.12); float r=mix(.05,.75,uP.x);
     for(int i=0;i<5;i++) if(uS[i].w>0.){ vec3 e=enc(uS[i].rgb); float M=lum(e); vec3 g=(e-M)/(M+.12); float d=length(vec4(h-g,(L-M)*.7)); a=max(a,1.-smoothstep(r*.45,r,d)); } }
   else a=1.;
   if(!front) a=0.;
@@ -104,7 +103,7 @@ export const TONE = HEAD + PRE + MASKS + `
 uniform sampler2D uTex, uBase, uCurve; uniform float uPx;
 uniform float uStops,uContrast,uHigh,uShad,uWhite,uBlack,uTexture,uClarity,uDehaze,uVib,uSat; uniform bool uHasCurve,uHasMix;
 uniform float uMixH[8],uMixS[8],uMixL[8]; uniform vec3 uGS,uGH; out vec4 o;
-const float HUES[9]=float[9](0.,30.,60.,120.,180.,225.,275.,320.,360.);
+float hueAt(int i){ return i<1?0.:i<2?30.:i<3?60.:i<4?120.:i<5?180.:i<6?225.:i<7?275.:i<8?320.:360.; } // not an array: older Android GPUs read those as black
 vec3 hue2rgb(float h){ return clamp(abs(mod(h/60.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.); }
 float hueOf(vec3 c,out float s){ float M=max(c.r,max(c.g,c.b)),m=min(c.r,min(c.g,c.b)),d=M-m; s=M>0.?d/M:0.; if(d<1e-5) return 0.;
   float h=M==c.r?mod((c.g-c.b)/d,6.):M==c.g?(c.b-c.r)/d+2.:(c.r-c.g)/d+4.; return h*60.; }
@@ -141,7 +140,7 @@ void main(){
   c=clamp(c,0.,1.);
   if(uHasCurve){ float L=lum(c), n=texture(uCurve,vec2((L*255.+.5)/256.,.5)).r; c=setLum((c-L)*clamp(n/max(L,.004),0.,1.6)+L,n); }
   float s; float h=hueOf(c,s);
-  if(uHasMix&&s>.001){ int k=0; for(int i=0;i<8;i++) if(h>=HUES[i]) k=i; int n=(k+1)%8; float f=smoothstep(0.,1.,(h-HUES[k])/(HUES[k+1]-HUES[k]));
+  if(uHasMix&&s>.001){ int k=0; for(int i=0;i<8;i++) if(h>=hueAt(i)) k=i; int n=(k+1)%8; float f=smoothstep(0.,1.,(h-hueAt(k))/(hueAt(k+1)-hueAt(k)));
     float dh=mix(uMixH[k],uMixH[n],f), ds=mix(uMixS[k],uMixS[n],f), dl=mix(uMixL[k],uMixL[n],f), L=lum(c), V=max(c.r,max(c.g,c.b)), use=smoothstep(0.,.18,s);
     vec3 r=V*mix(vec3(1.),hue2rgb(mod(h+dh*32.*use+360.,360.)),s); r=setLum(r,L); r=L+(r-L)*(1.+ds*(ds>0.?.9:1.)*use);
     c=clamp(setLum(r,clamp(L*(1.+dl*.55*min(1.,s*1.6)*use),0.,1.)),0.,1.); h=hueOf(c,s); }
@@ -156,8 +155,8 @@ void main(){
 /** 5a. Lens Blur, first step: how blurred each pixel must be. Sharp pixels get no weight,
     so they never leak into the blurred background. */
 const COC = `
-uniform sampler2D uDepth; uniform vec2 uFocus; // depth that is sharp, half of the sharp range
-float coc(){ bool f; float d=texture(uDepth,where(f)).r; return smoothstep(0.,1.,(abs(d-uFocus.x)-uFocus.y)/.55); }
+uniform vec3 uFocus; // middle of the sharp area on the photo, and its size in photo heights
+float coc(){ bool f; vec2 q=(where(f)-uFocus.xy)*vec2(uAspect,1.); return smoothstep(uFocus.z*.7,uFocus.z*1.5+.12,length(q)/min(uAspect,1.)); }
 `;
 export const LENS1 = HEAD + WHERE + COC + `
 uniform sampler2D uTex; out vec4 o;

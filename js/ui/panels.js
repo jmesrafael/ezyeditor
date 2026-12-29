@@ -1,9 +1,9 @@
 // Sliders and the special controls: Light Curve, Color Mix and Color Grading.
-import { defaults, COLORS } from '../settings.js';
+import { defaults, same, COLORS } from '../settings.js';
 import { curveTable } from '../engine/engine.js';
 import { PROFILES } from '../profiles.js';
 import { WHITES } from '../tools/white.js';
-import { h, chip, iconButton } from './dom.js';
+import { h, chip, icon, iconButton, menu } from './dom.js';
 
 // [setting, label, min, max, step, belongs to the slider above?]
 export const PANELS = {
@@ -15,7 +15,7 @@ export const PANELS = {
   detail: [['sharpen', 'Sharpening', 0, 150, 1], ['sharpRadius', 'Radius', 0.5, 3, 0.1, 1], ['sharpDetail', 'Detail', 0, 100, 1, 1], ['sharpMask', 'Masking', 0, 100, 1, 1],
     ['noise', 'Noise Reduction', 0, 100, 1], ['noiseDetail', 'Detail', 0, 100, 1, 1], ['noiseContrast', 'Contrast', 0, 100, 1, 1],
     ['colorNoise', 'Color Noise Reduction', 0, 100, 1], ['colorNoiseDetail', 'Detail', 0, 100, 1, 1], ['colorNoiseSmooth', 'Smoothness', 0, 100, 1, 1],
-    ['lensBlur', 'Lens Blur', 0, 100, 1], ['lensFocus', 'Focus (0 is automatic)', 0, 100, 1, 1], ['lensRange', 'Sharp area', 0, 100, 1, 1]],
+    ['lensBlur', 'Lens Blur', 0, 100, 1], ['lensSize', 'Sharp area', 0, 100, 1, 1]],
   optics: [['fringe', 'Remove Chromatic Aberration', 0, 100, 1], ['distortion', 'Lens Distortion', -100, 100, 1], ['lensVignette', 'Lens Vignetting', -100, 100, 1]],
   geometry: [['geoVertical', 'Vertical', -100, 100, 1], ['geoHorizontal', 'Horizontal', -100, 100, 1], ['geoRotate', 'Rotate', -10, 10, 0.1], ['geoAspect', 'Aspect', -100, 100, 1], ['geoScale', 'Scale', 50, 150, 1], ['geoX', 'X Offset', -100, 100, 1], ['geoY', 'Y Offset', -100, 100, 1]],
 };
@@ -43,9 +43,27 @@ export function range({ label, min, max, step, value, start, track, sub, begin, 
     paint(); live(+input.value);
   });
   input.addEventListener('change', () => { active = false; done(); });
-  input.addEventListener('pointerup', (e) => { if (e.timeStamp - tap < 330) { tap = 0; setTimeout(reset, 0); } else tap = e.timeStamp; });
+  input.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') return; if (e.timeStamp - tap < 330) { tap = 0; setTimeout(reset, 0); } else tap = e.timeStamp; });
   input.addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') reset(); });
-  name.addEventListener('dblclick', reset); paint(); return row;
+  name.addEventListener('dblclick', reset);
+  // Touch: the thumb moves by as much as the finger does, from anywhere on the row. A tap or a
+  // scroll never changes a value, and a double tap resets it.
+  // Without this the browser reads a quick drag as a fling and swallows the next tap
+  row.addEventListener('touchmove', (e) => { if (row.classList.contains('drag') && e.cancelable) e.preventDefault(); }, { passive: false });
+  row.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const x = e.clientX, y = e.clientY, from = +input.value, wide = Math.max(80, input.clientWidth - 20); let on = false, was = from;
+    const move = (ev) => {
+      if (!on) { if (Math.abs(ev.clientX - x) < 6 || Math.abs(ev.clientX - x) < Math.abs(ev.clientY - y)) return; on = true; row.setPointerCapture(ev.pointerId); row.classList.add('drag'); begin?.(); }
+      input.value = from + (ev.clientX - x - Math.sign(ev.clientX - x) * 6) / wide * (max - min); if (+input.value !== was) { was = +input.value; paint(); live(was); }
+    };
+    const end = (ev) => {
+      for (const n of ['pointermove', 'pointerup', 'pointercancel']) row.removeEventListener(n, n === 'pointermove' ? move : end); row.classList.remove('drag');
+      if (on) { tap = 0; done(); } else if (ev.type === 'pointerup') { if (ev.timeStamp - tap < 330) { tap = 0; reset(); } else tap = ev.timeStamp; }
+    };
+    row.addEventListener('pointermove', move); row.addEventListener('pointerup', end); row.addEventListener('pointercancel', end);
+  });
+  paint(); return row;
 }
 
 export function slider(ed, [key, label, min, max, step, sub], hooks = {}) {
@@ -55,17 +73,25 @@ export function slider(ed, [key, label, min, max, step, sub], hooks = {}) {
   });
 }
 
-/** Profile, and White Balance with Auto and the picker. */
-export function colorBase(ed) {
-  const s = ed.s, set = (x) => { Object.assign(ed.s, x); ed.commit(); ed.render(); ed.redraw(); }, isOn = ([, t, i]) => s.temp === t && s.tint === i;
+const pill = (name, label, on, run) => h('button', { type: 'button', class: 'pill' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onclick: run }, icon(name), label);
+const set = (ed, x) => { Object.assign(ed.s, x); ed.commit(); ed.render(); ed.redraw(); };
+export const lightTools = (ed) => h('div', { class: 'pills' }, pill('curve', 'Curve', !same(ed.s.curve, defaults().curve), () => ed.openSub('curve')));
+
+/** Top of the Color panel: Profile, B&W, Grading, Mix, and White Balance with the picker. */
+export function colorTools(ed) {
+  const s = ed.s, d = defaults(), mono = s.profile.startsWith('mono'), changed = (...keys) => keys.some((k) => !same(s[k], d[k]));
+  const wb = WHITES.find(([, t, i]) => s.temp === t && s.tint === i)?.[0] || 'Custom';
   return [
-    h('div', { class: 'head' }, 'Profile'),
-    h('div', { class: 'chips flat' }, Object.entries(PROFILES).map(([id, p]) => chip(p.name, s.profile === id, () => set({ profile: id, profileAmount: 100 })))),
-    s.profile !== 'color' && range({ label: 'Profile amount', min: 0, max: 200, step: 1, value: s.profileAmount, start: 100, live: (v) => { ed.s.profileAmount = v; ed.redraw(); }, done: () => ed.commit() }),
-    h('div', { class: 'head' }, 'White balance', iconButton('picker', 'Pick a spot that should be grey or white', () => ed.pick('white'), { class: 'icon' + (ed.picking === 'white' ? ' lit' : '') })),
-    h('div', { class: 'chips flat' }, chip('Auto', false, () => set(ed.autoWhite())), WHITES.map((w) => chip(w[0], isOn(w), () => set({ temp: w[1], tint: w[2] }))), !WHITES.some(isOn) && chip('Custom', true, () => {})),
+    h('div', { class: 'pills' },
+      pill('profile', 'Profile', s.profile !== 'color' && !mono, () => ed.openSub('profile')), pill('bw', 'B&W', mono, () => set(ed, { profile: mono ? 'color' : 'mono', profileAmount: 100 })),
+      pill('grade', 'Grading', changed('gradeShadowSat', 'gradeShadowLum', 'gradeHighSat', 'gradeHighLum'), () => ed.openSub('grade')), pill('mix', 'Mix', changed('mixHue', 'mixSat', 'mixLum'), () => ed.openSub('mix'))),
+    h('div', { class: 'wb' }, h('span', {}, 'White balance'), h('button', { type: 'button', class: 'drop', onclick: () => menu('White balance', [{ icon: 'auto', name: 'Auto', run: () => set(ed, ed.autoWhite()) }, ...WHITES.map(([name, temp, tint]) => ({ icon: name === wb ? 'check' : 'light', name, run: () => set(ed, { temp, tint }) }))]) }, wb, icon('down')),
+      iconButton('picker', 'Pick a spot that should be grey or white', () => ed.pick('white'), { class: 'icon' + (ed.picking === 'white' ? ' lit' : '') })),
   ];
 }
+export const profilePanel = (ed) => [
+  h('div', { class: 'chips flat wrap' }, Object.entries(PROFILES).map(([id, p]) => chip(p.name, ed.s.profile === id, () => set(ed, { profile: id, profileAmount: 100 })))),
+  ed.s.profile !== 'color' && range({ label: 'Amount', min: 0, max: 200, step: 1, value: ed.s.profileAmount, start: 100, live: (v) => { ed.s.profileAmount = v; ed.redraw(); }, done: () => ed.commit() })];
 
 /** Follows one finger or the mouse until it is lifted. */
 function drag(el, e, move, up) {
@@ -75,7 +101,7 @@ function drag(el, e, move, up) {
 }
 
 /** Light Curve: tap to add a point and drag it. Drag it off the box or double-tap to remove it. */
-export function curveEditor(ed) {
+export function curveEditor(ed, head = true) {
   const NS = 'http://www.w3.org/2000/svg', el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const svg = el('svg', { viewBox: '-6 -6 267 267', class: 'curve', role: 'img', 'aria-label': 'Light Curve. Left is dark, right is bright.' });
   for (const n of [0, 1, 2, 3, 4]) svg.append(el('path', { d: `M${n * 63.75} 0V255M0 ${n * 63.75}H255`, stroke: '#2e2e2e' }));
@@ -112,6 +138,7 @@ export function curveEditor(ed) {
   });
   paint();
   const reset = () => { ed.s.curve = [[0, 0], [255, 255]]; paint(); ed.redraw(); ed.commit(); };
+  if (!head) return svg;
   return [h('div', { class: 'head' }, 'Light Curve', h('button', { type: 'button', class: 'textbtn', onclick: reset }, 'Reset')), svg];
 }
 
@@ -140,6 +167,7 @@ export function grading(ed) {
       paint(); ed.redraw();
     };
     let tap = 0;
+    w.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     w.addEventListener('pointerdown', (e) => {
       if (e.timeStamp - tap < 330) { ed.s[S] = 0; tap = 0; paint(); ed.redraw(); ed.commit(); return; }
       tap = e.timeStamp; put(e); drag(w, e, put, () => ed.commit());

@@ -28,8 +28,8 @@ export function defaults() {
     sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0,
     noise: 0, noiseDetail: 50, noiseContrast: 0,
     colorNoise: 0, colorNoiseDetail: 50, colorNoiseSmooth: 50,
-    // Lens Blur 0..100. lensFocus: 0 = automatic, 1 (far) .. 100 (near). lensRange = depth that stays sharp
-    lensBlur: 0, lensFocus: 0, lensRange: 25,
+    // Lens Blur 0..100. lensX, lensY: middle of the sharp area on the photo (0..1), lensSize: how large it is
+    lensBlur: 0, lensX: 0.5, lensY: 0.5, lensSize: 40,
     // Optics (manual lens correction), -100..100. fringe 0..100
     distortion: 0, lensVignette: 0, fringe: 0,
     // Masks, see masks.js
@@ -55,7 +55,7 @@ export const GROUPS = [
   { id: 'vignette', name: 'Vignette', on: true, keys: ['vignette', 'vigMidpoint', 'vigFeather', 'vigRoundness', 'vigHighlights'] },
   { id: 'grain', name: 'Grain', on: true, keys: ['grain', 'grainSize', 'grainRough'] },
   { id: 'detail', name: 'Detail', on: true, keys: ['sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'noise', 'noiseDetail', 'noiseContrast', 'colorNoise', 'colorNoiseDetail', 'colorNoiseSmooth'] },
-  { id: 'lensblur', name: 'Lens Blur', on: true, keys: ['lensBlur', 'lensFocus', 'lensRange'] },
+  { id: 'lensblur', name: 'Lens Blur', on: true, keys: ['lensBlur', 'lensX', 'lensY', 'lensSize'] },
   { id: 'masks', name: 'Masking', on: false, keys: ['masks'] },
   { id: 'optics', name: 'Optics', on: false, keys: ['distortion', 'lensVignette', 'fringe'] },
   { id: 'geometry', name: 'Geometry', on: false, keys: ['geoVertical', 'geoHorizontal', 'geoRotate', 'geoAspect', 'geoScale', 'geoX', 'geoY'] },
@@ -88,7 +88,7 @@ export function merge(settings, partial) {
 /** Preset strength: amount 0..200 (%), scaled from the unedited value. */
 export function scaled(partial, amount) {
   const d = defaults(), t = amount / 100, out = clone(partial);
-  const fixed = new Set(['gradeShadowHue', 'gradeHighHue', 'aspect', 'crop', 'rot90', 'angle', 'vigMidpoint', 'vigFeather', 'vigRoundness', 'grainSize', 'grainRough', 'sharpRadius', 'sharpDetail', 'sharpMask', 'noiseDetail', 'noiseContrast', 'colorNoiseDetail', 'colorNoiseSmooth', 'profile', 'lensFocus', 'lensRange']);
+  const fixed = new Set(['gradeShadowHue', 'gradeHighHue', 'aspect', 'crop', 'rot90', 'angle', 'vigMidpoint', 'vigFeather', 'vigRoundness', 'grainSize', 'grainRough', 'sharpRadius', 'sharpDetail', 'sharpMask', 'noiseDetail', 'noiseContrast', 'colorNoiseDetail', 'colorNoiseSmooth', 'profile', 'lensX', 'lensY', 'lensSize']);
   const lim = (k, v) => k === 'exposure' ? Math.max(-5, Math.min(5, v)) : k === 'geoScale' ? Math.max(50, Math.min(150, v))
     : k === 'geoRotate' ? Math.max(-10, Math.min(10, v)) : k === 'sharpen' ? Math.max(0, Math.min(150, v)) : Math.max(-100, Math.min(100, v));
   for (const k of Object.keys(out)) {

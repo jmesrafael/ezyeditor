@@ -6,12 +6,12 @@ import * as S from './shaders.js';
 import { frameToSource, turned, outputSize } from './geometry.js';
 import { defaults } from '../settings.js';
 import { withProfile } from '../profiles.js';
-import { MASK_SLIDERS, MAX_MASKS, activeMasks, rasterKey } from '../masks.js';
+import { MASK_SLIDERS, MAX_MASKS, activeMasks } from '../masks.js';
 import { BrushMap } from './brush.js';
 
 const PAD = 14;          // extra pixels around each tile for sharpening and noise reduction
 const BASE = 640;        // long side of the small brightness map
-const KIND = { linear: 0, radial: 1, brush: 2, subject: 2, background: 2, sky: 2, object: 2, depth: 3, lum: 4, color: 5 };
+const KIND = { linear: 0, radial: 1, brush: 2, lum: 3, color: 4 };
 const REF = 2400;        // slider radii are set for a photo with this long side
 
 /** Smooth monotone curve through the points, as 256 values 0..1. */
@@ -57,9 +57,9 @@ export class Engine {
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     this.programs = {}; this.targets = {};
     gl.bindVertexArray(gl.createVertexArray());
-    this.curveTex = this.#texture(gl.NEAREST);
+    this.curveTex = this.#texture(gl.NEAREST); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.none = this.#texture(gl.NEAREST); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    this.image = null; this.rasters = new Map(); this.brushes = new Map();
+    this.image = null; this.brushes = new Map();
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; this.onlost?.(); });
   }
 
@@ -123,8 +123,8 @@ export class Engine {
     const gl = this.gl, { width: W, height: H } = bitmap;
     if (Math.max(W, H) > this.maxTex) throw new Error('This photo is too large for this device.');
     if (this.src) gl.deleteTexture(this.src);
-    for (const x of [...this.rasters.values(), ...this.brushes.values()]) gl.deleteTexture(x.tex);
-    this.rasters.clear(); this.brushes.clear();
+    for (const x of this.brushes.values()) gl.deleteTexture(x.tex);
+    this.brushes.clear();
     this.src = this.#texture(gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
@@ -133,31 +133,12 @@ export class Engine {
     this.image = { W, H }; this.imageKey = (this.imageKey || 0) + 1;
   }
 
-  #grey(pic) {
-    const gl = this.gl, tex = this.#texture(gl.LINEAR); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, pic.width, pic.height, 0, gl.RED, gl.UNSIGNED_BYTE, pic.data); return tex;
-  }
-  /** Adds a picture made by the on-device AI: subject, sky, depth or an object. */
-  setRaster(key, pic) {
-    const old = this.rasters.get(key); if (old) this.gl.deleteTexture(old.tex);
-    const r = { tex: this.#grey(pic), pic };
-    if (key === 'depth') { // automatic focus: the nearest larger thing around the middle
-      const n = new Uint32Array(256), { width: w, height: h } = pic; let all = 0, sum = 0;
-      for (let y = h * 0.2 | 0; y < h * 0.85; y++) for (let x = w * 0.2 | 0; x < w * 0.8; x++) { n[pic.data[y * w + x]]++; all++; }
-      let v = 255; while (v > 0 && (sum += n[v]) < all * 0.15) v--;
-      r.focus = v / 255;
-    }
-    this.rasters.set(key, r);
-  }
   #brush(part) {
     const gl = this.gl; let b = this.brushes.get(part.id);
     if (!b) this.brushes.set(part.id, b = { map: new BrushMap(this.image.W, this.image.H), tex: this.#texture(gl.LINEAR) });
     if (b.map.update(part.strokes)) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, b.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, b.map.canvas); }
     return b.tex;
   }
-
-  /** True when a part cannot be drawn yet: nothing picked, or its AI picture is not ready. */
-  #missing(p) { const key = rasterKey(p); return key ? !this.rasters.has(key) : p.type === 'object' || (p.type === 'color' && !p.samples.length); }
 
   /** Draws the masks for one surface: eight masks fit in the channels of two textures. */
   #masks(list, id, w, h, where) {
@@ -168,21 +149,18 @@ export class Engine {
       list.slice(at, at + 4).forEach((m, c) => {
         gl.colorMask(c === 0, c === 1, c === 2, c === 3);
         m.parts.forEach((p, i) => {
-          const key = rasterKey(p), missing = this.#missing(p);
           if (i && p.op === 'intersect') { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ZERO, gl.SRC_COLOR); }
           else if (i && p.op === 'subtract') { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR); }
           else { gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE); }
-          if (missing) { if (p.op !== 'intersect' || !i) return; }
-          const u = { ...where, uKind: KIND[p.type], uInvert: p.invert !== (p.type === 'background'), uRaster: this.none, uP: [0, 0, 0, 0], uQ: [0, 0, 0, 0], uS: new Float32Array(20) };
-          if (missing) Object.assign(u, { uKind: 9, uInvert: true });
-          else if (key) u.uRaster = this.rasters.get(key).tex; else if (p.type === 'brush') u.uRaster = this.#brush(p);
+          const u = { ...where, uKind: KIND[p.type], uInvert: p.invert, uRaster: this.none, uP: [0, 0, 0, 0], uQ: [0, 0, 0, 0], uS: new Float32Array(20) };
+          if (p.type === 'brush') u.uRaster = this.#brush(p);
           if (p.type === 'linear') u.uP = [p.x1, p.y1, p.x2, p.y2];
           else if (p.type === 'radial') { u.uP = [p.cx, p.cy, p.rx, p.ry]; u.uQ = [p.angle * Math.PI / 180, p.feather / 100, 0, 0]; }
-          else if (p.type === 'lum' || p.type === 'depth') u.uP = [p.lo / 100, p.hi / 100, p.feather / 200, 0];
+          else if (p.type === 'lum') u.uP = [p.lo / 100, p.hi / 100, p.feather / 200, 0];
           else if (p.type === 'color') { u.uP = [p.range / 100, 0, 0, 0]; p.samples.slice(0, 5).forEach((q, n) => u.uS.set([...q.map(linear), 1], n * 4)); }
           this.#draw('PART', t, u);
         });
-        if (m.invert && m.parts.some((p) => !this.#missing(p))) { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ZERO); this.#draw('PART', t, { ...where, uKind: 9, uInvert: false, uRaster: this.none }); }
+        if (m.invert) { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ZERO); this.#draw('PART', t, { ...where, uKind: 9, uInvert: false, uRaster: this.none }); }
       });
       gl.colorMask(true, true, true, true); gl.disable(gl.BLEND);
     }
@@ -243,9 +221,9 @@ export class Engine {
     }
 
     // the tile itself, with some margin
-    const depth = s.lensBlur > 0 ? this.rasters.get('depth') : null, radius = depth ? c(s.lensBlur) * 0.02 * long : 0;
+    const lens = s.lensBlur > 0, radius = lens ? c(s.lensBlur) * 0.02 * long : 0;
     // Lens Blur needs a wider margin, in steps of 32 so all tiles use the same smaller copies
-    const pad = depth ? Math.ceil((radius + 4) / 32) * 32 : PAD, even = (v) => (depth ? Math.ceil(v / 32) * 32 : v);
+    const pad = lens ? Math.ceil((radius + 4) / 32) * 32 : PAD, even = (v) => (lens ? Math.ceil(v / 32) * 32 : v);
     const [tx, ty, tw, th] = tile, w = even(tw + 2 * pad), h = even(th + 2 * pad), wide = [tx - pad, ty - pad, total[0], total[1]], where = { ...geo(total[0], total[1]), uTile: wide };
     let cur = this.#target('main', w, h);
     this.#draw('GEOMETRY', cur, where);
@@ -257,8 +235,8 @@ export class Engine {
     }
     let out = this.#target('tone', w, h);
     this.#draw('TONE', out, { ...tone, ...part, uTex: cur.tex, uTile: wide });
-    if (depth) {
-      const gl = this.gl, soft = this.#target('lens', w, h, true, 6), done = this.#target('main', w, h), look = { ...where, uTex: out.tex, uDepth: depth.tex, uFocus: [s.lensFocus > 0 ? c(s.lensFocus) : depth.focus, c(s.lensRange) * 0.4] };
+    if (lens) {
+      const gl = this.gl, soft = this.#target('lens', w, h, true, 6), done = this.#target('main', w, h), look = { ...where, uTex: out.tex, uFocus: [s.lensX, s.lensY, 0.04 + c(s.lensSize) * 0.7] };
       this.#draw('LENS1', soft, look); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, soft.tex); gl.generateMipmap(gl.TEXTURE_2D);
       this.#draw('LENS2', done, { ...look, uWide: soft.tex, uR: radius }); out = done;
     }

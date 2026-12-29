@@ -5,7 +5,7 @@ import { whiteFrom, solveWhite, autoWhite } from '../js/tools/white.js';
 import { whiteGains } from '../js/engine/engine.js';
 import { photoMap } from '../js/engine/geometry.js';
 import { defaults, scaled } from '../js/settings.js';
-import { newMask, turnMasks, rastersFor, activeMasks } from '../js/masks.js';
+import { newMask, turnMasks, activeMasks } from '../js/masks.js';
 import { zip, unzip, cleanBackup, crc32 } from '../js/store/backup.js';
 
 test('the picker is the opposite of the Temp and Tint sliders', () => {
@@ -25,15 +25,15 @@ test('screen to photo and back, also with crop tools and distortion', () => {
 });
 
 test('masks turn with the photo, four times is where it started', () => {
-  const m = [newMask('linear'), newMask('radial', [], { cx: 0.2, rx: 0.4, angle: 10 }), newMask('object', [], { box: [0.1, 0.2, 0.3, 0.6], points: [[0.1, 0.2, 1]] })];
+  const m = [newMask('linear'), newMask('radial', [], { cx: 0.2, rx: 0.4, angle: 10 }), newMask('brush', [], { strokes: [{ size: 0.1, feather: 0, flow: 100, erase: false, pts: [[0.1, 0.2], [0.3, 0.6]] }] })];
   let t = m, size = [3000, 2000]; for (let i = 0; i < 4; i++) { t = turnMasks(t, 1, ...size); size.reverse(); }
   const flat = (x) => JSON.parse(JSON.stringify(x), (k, v) => (typeof v === 'number' ? +(k === 'angle' ? v % 360 : v).toFixed(6) : v)); assert.deepEqual(flat(t), flat(m));
   assert.deepEqual(flat(turnMasks(m, 2, 3000, 2000)), flat(turnMasks(turnMasks(m, 1, 3000, 2000), 1, 2000, 3000)));
 });
 
-test('only masks that change something are drawn, and ask for AI pictures', () => {
-  const a = newMask('subject'), b = newMask('sky'); b.adj.exposure = 1; const s = { masks: [a, b], lensBlur: 10 };
-  assert.deepEqual(activeMasks(s.masks), [b]); assert.deepEqual([...rastersFor(s).keys()], ['sky', 'depth']); assert.deepEqual([...rastersFor(s, true).keys()], ['subject', 'sky', 'depth']);
+test('only masks that change something are drawn', () => {
+  const a = newMask('lum'), b = newMask('linear'); b.adj.exposure = 1;
+  assert.deepEqual(activeMasks([a, b]), [b]);
   assert.equal(scaled({ masks: [b] }, 50).masks[0].amount, 50); assert.equal(b.amount, 100);
 });
 

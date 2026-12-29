@@ -4,12 +4,11 @@ import { clone } from '../settings.js';
 import { h, icon, iconButton, chip, toast, menu, ask } from './dom.js';
 import { range, TRACK } from './panels.js';
 
-const AI = ['subject', 'sky', 'background', 'object', 'depth'];
-const ORDER = ['subject', 'sky', 'background', 'object', 'brush', 'linear', 'radial', 'color', 'lum', 'depth'];
+const ORDER = ['brush', 'linear', 'radial', 'color', 'lum'];
 const ICON = (t) => (t === 'color' ? 'picker' : t);
 const SIGN = { add: '+', subtract: '−', intersect: '∩' };
 const TIPS = {
-  brush: 'Paint on the photo. Two fingers zoom and move.', object: 'Draw a box around something, or tap it.', color: 'Tap a color in the photo. Up to 5 colors.',
+  brush: 'Paint on the photo. Two fingers zoom and move.', color: 'Tap a color in the photo. Up to 5 colors.',
   linear: 'Drag the dots or the line. Full effect starts at the filled dot.', radial: 'Drag the middle to move, the dots to change size and angle.',
 };
 const brush = { size: 40, feather: 60, flow: 100, erase: false };
@@ -27,20 +26,20 @@ const done = (ed) => { ed.commit(); ed.render(); ed.redraw(); };
 async function add(ed, type) {
   if (ed.s.masks.length >= MAX_MASKS) return toast(`${MAX_MASKS} masks is the most for one photo`);
   const m = newMask(type, ed.s.masks); if (KINDS[type] && !['brush', 'linear', 'radial'].includes(type)) m.name = uniqueName(ed, KINDS[type]);
-  ed.failed.clear(); ed.s.masks = [...ed.s.masks, m]; ed.commit(); open(ed, m, m.parts[0]); tip(type);
+  ed.s.masks = [...ed.s.masks, m]; ed.commit(); open(ed, m, m.parts[0]); tip(type);
 }
 const uniqueName = (ed, name) => { let n = name, i = 2; while (ed.s.masks.some((m) => m.name === n)) n = `${name} ${i++}`; return n; };
-const tip = (type) => { if (TIPS[type] && !AI.slice(0, 3).includes(type)) toast(TIPS[type], 3200); };
+const tip = (type) => { if (TIPS[type]) toast(TIPS[type], 3200); };
 
 function addPart(ed, op) {
   menu({ add: 'Add to mask', subtract: 'Subtract from mask', intersect: 'Intersect mask with' }[op], ORDER.map((type) => ({
-    icon: ICON(type), name: KINDS[type], run: () => { const m = currentMask(ed); if (!m) return; if (m.parts.length >= 12) return toast('12 parts is the most for one mask'); const p = newPart(type, op); ed.failed.clear(); m.parts.push(p); ed.partId = p.id; ed.showMask = true; done(ed); tip(type); },
+    icon: ICON(type), name: KINDS[type], run: () => { const m = currentMask(ed); if (!m) return; if (m.parts.length >= 12) return toast('12 parts is the most for one mask'); const p = newPart(type, op); m.parts.push(p); ed.partId = p.id; ed.showMask = true; done(ed); tip(type); },
   })));
 }
 
 function maskMenu(ed, m) {
   const put = (masks, sel) => { ed.s.masks = masks; ed.commit(); open(ed, sel); }, all = () => ed.s.masks;
-  const copy = (change = {}) => ({ ...clone(m), ...change, id: newMask('sky').id, parts: clone(m.parts).map((p) => ({ ...p, id: newPart('sky').id })) });
+  const copy = (change = {}) => ({ ...clone(m), ...change, id: newMask('lum').id, parts: clone(m.parts).map((p) => ({ ...p, id: newPart('lum').id })) });
   const room = all().length < MAX_MASKS;
   menu(m.name, [
     { icon: 'pencil', name: 'Rename', run: async () => { const n = await ask('Rename mask', m.name); const now = ed.s.masks.find((x) => x.id === m.id); if (n && now) { now.name = n; done(ed); } } },
@@ -58,14 +57,12 @@ function partControls(ed, m, p) {
     h('div', { class: 'chips flat' }, chip('Paint', !brush.erase, () => { brush.erase = false; ed.render(); }), chip('Erase', brush.erase, () => { brush.erase = true; ed.render(); })),
     row('Size', 'size', 1, 100, brush, () => ed.ring?.()), row('Feather', 'feather', 0, 100, brush), row('Flow', 'flow', 1, 100, brush)];
   if (p.type === 'radial') return row('Feather', 'feather', 0, 100);
-  if (p.type === 'lum' || p.type === 'depth') {
-    const dark = p.type === 'lum' ? ['Darkest', 'Brightest'] : ['Farthest', 'Nearest'];
-    return [row(dark[0], 'lo', 0, 100, p, () => { p.hi = Math.max(p.lo, p.hi); }), row(dark[1], 'hi', 0, 100, p, () => { p.lo = Math.min(p.lo, p.hi); }), row('Feather', 'feather', 0, 100)];
+  if (p.type === 'lum') {
+    return [row('Darkest', 'lo', 0, 100, p, () => { p.hi = Math.max(p.lo, p.hi); }), row('Brightest', 'hi', 0, 100, p, () => { p.lo = Math.min(p.lo, p.hi); }), row('Feather', 'feather', 0, 100)];
   }
   if (p.type === 'color') return [
     h('div', { class: 'inline' }, p.samples.map((c, i) => h('button', { type: 'button', class: 'swatch', title: 'Remove this color', 'aria-label': 'Remove this color', style: { background: `rgb(${c.join()})` }, onclick: () => { p.samples.splice(i, 1); done(ed); } })), h('span', { class: 'note' }, p.samples.length < 5 ? 'Tap a color in the photo.' : 'Tap a color above to remove it.')),
     row('Range', 'range', 0, 100)];
-  if (p.type === 'object') return h('div', { class: 'inline' }, h('span', { class: 'note', style: { flex: '1' } }, 'Draw a box around something, or tap it. Tap again to add more.'), h('button', { type: 'button', class: 'plain', onclick: () => { p.box = null; p.points = []; done(ed); } }, 'Clear'));
   return null;
 }
 
@@ -117,8 +114,8 @@ function handles(ed, p) {
 /** Lines and dots over the photo. Called after every drawing of the photo. */
 export function drawHandles(ed) {
   const p = ed.mode === 'mask' && !ed.compare && currentPart(ed), box = ed.maskBox; ed.ring = null;
-  ed.stage.classList.toggle('aim', !!ed.picking || !!(p && ['brush', 'color', 'object'].includes(p.type)));
-  if (!p || !['linear', 'radial', 'brush', 'object'].includes(p.type)) { box?.remove(); ed.maskBox = null; return; }
+  ed.stage.classList.toggle('aim', !!ed.picking || !!(p && ['brush', 'color'].includes(p.type)));
+  if (!p || !['linear', 'radial', 'brush'].includes(p.type)) { box?.remove(); ed.maskBox = null; return; }
   const svg = box || (ed.maskBox = el('svg', { class: 'handles' })); if (!box) ed.stage.append(svg);
   const q = handles(ed, p), out = [], dot = (c, full) => out.push(el('circle', { cx: c[0], cy: c[1], r: 7, class: full ? 'full' : '' }));
   if (p.type === 'linear') {
@@ -129,9 +126,6 @@ export function drawHandles(ed) {
     const path = (k) => Array.from({ length: 73 }, (_, i) => ed.toScreen(...radialPoint(ed, p, i / 36 * Math.PI, k)).map((v) => v.toFixed(1)).join(' ')).join('L');
     out.push(el('path', { d: 'M' + path(1) }), el('path', { d: 'M' + path(1 - Math.max(1, p.feather) / 100), class: 'mid' }));
     dot(q.move, true); for (const k of ['rx', 'ry', 'rx2', 'ry2']) dot(q[k]);
-  } else if (p.type === 'object') {
-    if (p.box) { const [a, b, c, d] = p.box, pts = [[a, b], [c, b], [c, d], [a, d], [a, b]].map((v) => ed.toScreen(...v).join(' ')); out.push(el('path', { d: 'M' + pts.join('L') })); }
-    for (const v of p.points) dot(ed.toScreen(v[0], v[1]), v[2]);
   } else {
     const ring = el('circle', { class: 'ring', r: 0 }); out.push(ring);
     ed.ring = (e) => {
@@ -159,17 +153,6 @@ export function maskTool(ed, e) {
     };
   }
   if (p.type === 'color') return { up: (ev) => { if (p.samples.length >= 5) return toast('Five colors is the most'); const c = ed.sample(...at(ev)); if (!c) return; p.samples.push(c); ed.showMask = quiet(m) || ed.showMask; done(ed); } };
-  if (p.type === 'object') {
-    const [x, y] = at(e), lim = (v) => Math.max(0, Math.min(1, v)); let box = null;
-    return {
-      move: (ev) => { const [u, v] = at(ev); box = [lim(Math.min(x, u)), lim(Math.min(y, v)), lim(Math.max(x, u)), lim(Math.max(y, v))].map(round); p.box = box; drawHandles(ed); },
-      up: () => {
-        if (box && box[2] - box[0] > 0.02 && box[3] - box[1] > 0.02) p.points = [];
-        else { p.box = start.box; if (x >= 0 && x <= 1 && y >= 0 && y <= 1) p.points = [...start.points, [round(x), round(y), 1]].slice(-12); }
-        ed.showMask = quiet(m) || ed.showMask; done(ed);
-      }, cancel: back,
-    };
-  }
   const r = ed.stage.getBoundingClientRect(), fx = e.clientX - r.left, fy = e.clientY - r.top, q = handles(ed, p); let hit = null, best = e.pointerType === 'mouse' ? 18 : 30;
   for (const k in q) { const d = Math.hypot(q[k][0] - fx, q[k][1] - fy) + (k === 'move' ? 4 : 0); if (d < best) { best = d; hit = k; } }
   if (!hit && p.type === 'linear') { // anywhere on the middle line moves it

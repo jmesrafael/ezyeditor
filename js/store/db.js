@@ -15,7 +15,5 @@ export const all = (s) => run(s, 'readonly', (o) => o.getAll());
 export const get = (s, k) => run(s, 'readonly', (o) => o.get(k));
 export const put = (s, v, k) => run(s, 'readwrite', (o) => (k === undefined ? o.put(v) : o.put(v, k)));
 export const del = (s, k) => run(s, 'readwrite', (o) => o.delete(k));
-/** Deletes every entry whose key starts with the text. */
-export const delAll = (s, start) => run(s, 'readwrite', (o) => o.delete(IDBKeyRange.bound(start, start + '\uffff')));
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export const keep = () => navigator.storage?.persist?.().catch(() => false);

@@ -23,7 +23,7 @@ Menus are ordered from most basic to most advanced.
 
 | Menu | Functions |
 |---|---|
-| **8. Masking** | **Select:** Subject, Sky, Background, Objects<br>**Draw:** Brush, Linear Gradient, Radial Gradient<br>**Range:** Color, Luminance, Depth<br>**Manage:** Add, Subtract, Intersect, Invert, Rename, Delete |
+| **8. Masking** | **Draw:** Brush, Linear Gradient, Radial Gradient<br>**Range:** Color, Luminance<br>**Manage:** Add, Subtract, Intersect, Invert, Rename, Delete |
 
 ## Reuse and save
 

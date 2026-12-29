@@ -11,8 +11,8 @@ Builds the features in [FEATURE-LIST.md](FEATURE-LIST.md) as an app that looks a
 | 2. Crop and Color | Done |
 | 3. Save | Done |
 | 4. Presets and reuse | Done |
-| 5. Effects, Detail, Optics | Done. AI Denoise and automatic lens profiles are left out, see README |
-| 6. Masking and Lens Blur | Done |
+| 5. Effects, Detail, Optics | Done. AI Denoise and automatic lens profiles are left out |
+| 6. Masking and Lens Blur | Done without AI, to stay light and offline |
 | 7. Library and polish | Done |
 
 ## 1. What we build
@@ -86,14 +86,8 @@ Photo → Denoise → Optics → Geometry and Crop → White balance → Light �
 |---|---|---|
 | Small JPG | MozJPEG (`@jsquash/jpeg`) | Check at install |
 | Smaller PNG, no loss | Oxipng (`@jsquash/oxipng`) | Apache-2.0 |
-| Subject and Background masks | BiRefNet lite, 8-bit | MIT |
-| Depth mask and Lens Blur | Depth Anything V2 **Small only** | Apache-2.0. The larger sizes are non-commercial |
-| Sky masks | PP-MobileSeg base | Apache-2.0 |
-| Object masks | SlimSAM-77 | Apache-2.0 |
 | DNG export | Our own writer from Adobe's public DNG specification | Royalty-free; needs Adobe's notice in the code and documentation |
 
-Avoid RMBG-2.0 for background masks: its licence is non-commercial.
-AI models download once, on first use, and then work offline.
 
 ## 5. Phases
 
@@ -101,13 +95,13 @@ Each phase ends with something you can use.
 
 | Phase | What gets built | Done when |
 |---|---|---|
-| **0. Risk tests** | Tiny tests of the hard parts: a DNG preset file, live sliders on your phone, one AI mask | Lightroom opens our DNG and shows the edits; sliders feel smooth |
+| **0. Risk tests** | Tiny tests of the hard parts: a DNG preset file, live sliders on your phone | Lightroom opens our DNG and shows the edits; sliders feel smooth |
 | **1. Shell and Light** | Lightroom-style screen, open photo, zoom, compare, all Light sliders, Light Curve, undo/redo/reset | You can brighten a photo on your phone |
 | **2. Crop and Color** | Crop, Straighten, Rotate, all of Geometry; Temp, Tint, Vibrance, Color Mix, Color Grading | Most everyday edits are possible |
 | **3. Save** | JPG, PNG, sRGB, sizes, social templates, Smart compression, before/after preview | You can post to Instagram and Facebook. **First useful version** |
 | **4. Presets and reuse** | Create, favorites, amount, copy/paste settings, versions, import, DNG export | A look can be reused and shared |
 | **5. Effects, Detail, Optics** | Texture, Clarity, Dehaze, Glow, Vignette, Grain, Sharpening, Noise Reduction, lens fixes | All whole-photo tools work |
-| **6. Masking** | Brush, gradients and ranges first; then Subject, Background, Depth, Lens Blur, Sky, Objects | You can edit one area only |
+| **6. Masking** | Brush, gradients, ranges, Lens Blur | You can edit one area only |
 | **7. Library and polish** | Albums, ratings, batch paste and save, install, offline, backup, starter presets | Ready for daily use |
 
 ## 6. Save screen
@@ -129,7 +123,6 @@ Instagram and Facebook still recompress uploads. This keeps the visible loss sma
 |---|---|
 | Our DNG does not load in Lightroom | Tested in Phase 0. Fallback: export an `.xmp` preset, which Lightroom also imports |
 | Presets look a little different in Lightroom | Expected: Adobe's exact maths is private. Values carry over, and we tune ours to be close |
-| AI masks are slow on older phones | Smaller models; brush and gradients always work |
 | Very large photos run out of memory on phones | Tiled saving and a size limit per device |
 | The browser clears stored photos | Ask for permanent storage, plus backup export |
 | Camera RAW files | Not in the plan. JPG, PNG and WebP first; RAW can be added later |
@@ -171,8 +164,6 @@ ezyeditor/
 ## Sources
 
 - [jSquash image compression](https://github.com/jamsinclair/jSquash)
-- [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
-- [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2)
 - [Adobe DNG patent licence](https://open.windriver.com/info/uni-license-list/licenses/adobe-dng-spec-patent.html)
 - [Adobe DNG specification](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html)
 - [Instagram sizes 2026 (Buffer)](https://buffer.com/resources/instagram-image-size/)

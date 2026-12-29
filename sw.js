@@ -1,5 +1,5 @@
 // Keeps a copy of the app so it also works offline. New versions are used as soon as they load.
-const CACHE = 'ezyeditor-v2';
+const CACHE = 'ezyeditor-v3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n.startsWith('ezyeditor-v') && n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

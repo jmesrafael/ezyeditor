@@ -2,26 +2,26 @@
 import { Engine } from '../engine/engine.js';
 import { frameToSource, photoMap, cropInside, cropForAspect, fitCrop, turned, RATIOS, apply, inv } from '../engine/geometry.js';
 import { defaults, clone, same } from '../settings.js';
-import { app, decode, db, savePhoto, refreshThumb, applyTo, rawPixels, loadRasters } from '../app.js';
+import { app, LIMIT, decode, db, savePhoto, refreshThumb, applyTo, rawPixels } from '../app.js';
 import { h, iconButton, tool, toast, menu } from './dom.js';
-import { PANELS, slider, curveEditor, mixer, grading, colorBase } from './panels.js';
+import { PANELS, slider, curveEditor, mixer, grading, colorTools, lightTools, profilePanel } from './panels.js';
 import { presetPanel } from './presets.js';
 import { maskPanel, maskTool, drawHandles, overlayOf, brushKeys } from './masking.js';
-import { rastersFor } from '../masks.js';
 import { autoWhite, whiteFrom } from '../tools/white.js';
 import { copySheet, infoSheet, versionsSheet, presetSheet } from './sheets.js';
 import { saveSheet } from './save.js';
 import { detectLines, solveUpright } from '../tools/upright.js';
 
 const EDIT = [['light', 'Light'], ['color', 'Color'], ['effects', 'Effects'], ['detail', 'Detail'], ['optics', 'Optics']];
-const MAIN = [['crop', 'Crop'], ['edit', 'Edit'], ['mask', 'Masking'], ['presets', 'Presets']];
-const AI_TEXT = { subject: 'Finding the subject', sky: 'Finding the sky', depth: 'Measuring depth', object: 'Finding the object' };
+const MAIN = [['presets', 'Presets'], ['crop', 'Crop'], ['edit', 'Edit'], ['mask', 'Masking']];
+const SUB = { curve: ['light', 'Light Curve', ['curve']], profile: ['color', 'Profile', ['profile', 'profileAmount']], mix: ['color', 'Color Mix', ['mixHue', 'mixSat', 'mixLum']], grade: ['color', 'Color Grading', ['gradeShadowHue', 'gradeShadowSat', 'gradeShadowLum', 'gradeHighHue', 'gradeHighSat', 'gradeHighLum']] };
+const wide = matchMedia('(min-width:860px)');
 const ASPECTS = [['original', 'Original'], ['custom', 'Custom'], ['1:1', '1:1'], ['4:5', '4:5'], ['3:2', '3:2'], ['16:9', '16:9'], ['9:16', '9:16']];
 const FLIP = { '4:5': '5:4', '5:4': '4:5', '3:2': '2:3', '2:3': '3:2', '16:9': '9:16', '9:16': '16:9' };
 
 export class Editor {
   constructor(root) {
-    Object.assign(this, { root, mode: 'edit', tab: 'light', colorTab: 'basic', cropTab: 'crop', mixColor: 0 });
+    Object.assign(this, { root, mode: 'edit', tab: 'light', sub: null, folded: false, cropTab: 'crop', mixColor: 0 });
     this.canvas = h('canvas', { class: 'photo', role: 'img', 'aria-label': 'Photo being edited' });
     this.engine = new Engine(this.canvas);
     this.engine.onlost = () => toast('The graphics chip stopped. Please reload the page; your edits are saved.', 8000);
@@ -36,7 +36,7 @@ export class Editor {
     root.append(
       h('div', { class: 'bar' }, iconButton('back', 'Back to photos', () => this.close()), iconButton('info', 'Info and rating', () => infoSheet(this)), this.title,
         this.undoB, this.redoB, iconButton('versions', 'Versions', () => versionsSheet(this)),
-        iconButton('save', 'Save or share', () => this.ready && saveSheet([this.photo], this)), iconButton('more', 'More', () => this.more())),
+        iconButton('share', 'Save or share', () => this.ready && saveSheet([this.photo], this)), iconButton('more', 'More', () => this.more())),
       this.stage, h('div', { class: 'dock' }, this.panel, this.tabs), this.main);
     this.gestures();
     new ResizeObserver(() => { if (!root.hidden) this.redraw(); }).observe(this.stage);
@@ -46,16 +46,16 @@ export class Editor {
   }
 
   async open(photo) {
-    Object.assign(this, { photo, s: clone(photo.settings), at: 0, applied: null, guides: null, zoom: 1, pan: [0, 0], ready: false, dirty: false, maskId: null, partId: null, picking: null, small: null, failed: new Set() });
+    Object.assign(this, { photo, s: clone(photo.settings), at: 0, applied: null, guides: null, zoom: 1, pan: [0, 0], ready: false, dirty: false, maskId: null, partId: null, picking: null, small: null, mode: 'edit', tab: wide.matches ? 'light' : null, sub: null, folded: false });
     this.history = [clone(this.s)];
     this.title.textContent = photo.name; this.root.hidden = false; this.canvas.style.visibility = 'hidden'; this.render();
     try {
       const blob = await db.get('files', photo.id);
       if (!blob) throw new Error('The photo file is missing.');
-      const b = await decode(blob, Math.min(8192, this.engine.maxTex));
+      const b = await decode(blob, Math.min(LIMIT, this.engine.maxTex));
       if (this.photo !== photo) { b.close(); return; }
       this.bitmap?.close(); this.bitmap = b; this.engine.setImage(b);
-      this.ready = true; this.canvas.style.visibility = ''; this.redraw(); this.render(); this.needs();
+      this.ready = true; this.canvas.style.visibility = ''; this.redraw(); this.render();
     } catch (e) { console.error(e); toast(e.message || 'This photo could not be opened.', 4000); this.close(); }
   }
 
@@ -79,24 +79,7 @@ export class Editor {
   }
   stored() {
     this.photo.settings = clone(this.s); this.dirty = true;
-    clearTimeout(this.saver); this.saver = setTimeout(() => this.flush(), 700); this.buttons(); this.needs();
-  }
-  /** Makes the AI pictures the edit needs (subject, sky, depth...), then draws again. */
-  needs() {
-    const photo = this.photo, bitmap = this.bitmap, wanted = () => [...rastersFor(this.s, true).keys()].filter((k) => !this.engine.rasters.has(k) && !this.failed.has(k));
-    if (!this.ready || !wanted().length) return this.making || Promise.resolve();
-    return this.making ??= (async () => {
-      let said = false, empty = '';
-      try {
-        while (this.photo === photo && wanted().length) await loadRasters(photo, this.s, bitmap, this.engine, { all: true, current: () => this.photo === photo, onprogress: (key, p) => {
-          if (this.photo !== photo) return;
-          if (p.stage === 'empty') { empty = { subject: 'No clear subject found. Try Object or Brush.', sky: 'No sky found in this photo.' }[key] || 'Nothing found there. Try a box around it.'; return; }
-          said = true; const mb = (n) => (n / 1048576).toFixed(0);
-          toast(p.stage === 'download' && p.total ? `Downloading the AI model, first time only: ${mb(p.loaded)} of ${mb(p.total)} MB` : AI_TEXT[key.split(':')[0]] + '…', 120000);
-        } });
-        if (this.photo !== photo) return; if (empty) toast(empty, 4000); else if (said) toast('Done', 900);
-      } catch (e) { console.error(e); if (this.photo === photo) { wanted().forEach((k) => this.failed.add(k)); toast(e.message || 'The AI model could not run on this device.', 5000); } } finally { this.making = null; if (this.photo === photo) this.redraw(); else this.needs(); }
-    })();
+    clearTimeout(this.saver); this.saver = setTimeout(() => this.flush(), 700); this.buttons();
   }
   buttons() { this.undoB.disabled = this.at <= 0; this.redoB.disabled = this.at >= this.history.length - 1; }
   replace(s, from) { this.s = clone(s); this.commit(from); this.render(); this.redraw(); }
@@ -104,6 +87,18 @@ export class Editor {
     const n = this.at + d; if (n < 0 || n >= this.history.length) return;
     this.at = n; this.s = clone(this.history[n]); this.applied = null; this.stored(); this.render(); this.redraw();
   }
+
+  /** Phone Back button: one step back inside the editor, then to the library. */
+  back() {
+    if (this.picking) this.pick(this.picking);
+    else if (this.guides) { this.guides = null; this.render(); this.redraw(); }
+    else if (this.mode === 'mask' && this.maskId) { this.maskId = null; this.render(); this.redraw(); }
+    else if (this.sub) this.openSub(null);
+    else this.close();
+    return true;
+  }
+  /** Tools that open on top of a panel: Curve, Profile, Mix, Grading. */
+  openSub(id) { this.sub = id; this.picking = null; this.panel.scrollTop = 0; this.render(); this.redraw(); }
 
   // ---- drawing
   redraw() { if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); }); }
@@ -153,7 +148,7 @@ export class Editor {
   picked(e) {
     const [x, y] = this.toPhoto(e.clientX, e.clientY), what = this.picking, c = this.sample(x, y); if (!c) return;
     if (what === 'white') { if (Math.max(...c) > 252 || Math.max(...c) < 8) return toast('This spot is too bright or too dark. Try another one.', 3000); Object.assign(this.s, whiteFrom(c)); }
-    else { const d = this.engine.rasters.get('depth')?.pic; if (!d) return; this.s.lensFocus = Math.max(1, Math.round(d.data[Math.min(d.height - 1, y * d.height | 0) * d.width + Math.min(d.width - 1, x * d.width | 0)] / 2.55)); }
+    else { this.s.lensX = Math.round(x * 1e3) / 1e3; this.s.lensY = Math.round(y * 1e3) / 1e3; }
     this.picking = null; this.commit(); this.render(); this.redraw();
   }
 
@@ -271,6 +266,7 @@ export class Editor {
       this.pan = [cx - (cx - this.pan[0]) * k, cy - (cy - this.pan[1]) * k]; this.zoom = n; this.redraw();
     };
     const show = (on) => { if (!!this.compare === on) return; this.compare = on; this.badge.hidden = !on; this.badge.textContent = 'Original'; this.redraw(); };
+    st.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }); // no fling, so the next tap always counts
     st.addEventListener('pointerdown', (e) => {
       if (!this.ready || this.mode === 'crop' || e.button > 0) return;
       st.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = mid(); clearTimeout(hold); moved = pts.size > 1;
@@ -340,14 +336,19 @@ export class Editor {
   // ---- panels
   render() {
     this.buttons(); this.sizeText = null;
-    const go = (id) => { this.mode = id; this.guides = null; this.picking = null; this.maskId = null; this.zoom = 1; this.pan = [0, 0]; this.panel.scrollTop = 0; this.render(); this.redraw(); };
+    const go = (id) => {
+      if (this.mode === id && !wide.matches) { this.folded = !this.folded; if (id === 'edit') this.tab = null; } else this.folded = false; // tap again for more room
+      this.mode = id; this.sub = null; this.guides = null; this.picking = null; this.maskId = null; this.zoom = 1; this.pan = [0, 0]; this.panel.scrollTop = 0; this.render(); this.redraw(); };
     this.main.replaceChildren(...MAIN.map(([id, name]) => tool(id, name, () => go(id), this.mode === id)));
-    this.tabs.hidden = this.mode !== 'edit';
+    if (wide.matches) { this.folded = false; this.tab ??= 'light'; }
+    this.tabs.hidden = this.mode !== 'edit' || this.folded; this.panel.hidden = this.folded || (this.mode === 'edit' && !this.tab);
     if (this.mode === 'edit') {
       const old = this.tabs.scrollLeft;
-      this.tabs.replaceChildren(...EDIT.map(([id, name]) => tool(id, name, () => { this.tab = id; this.picking = null; this.panel.scrollTop = 0; this.render(); }, this.tab === id)));
+      this.tabs.replaceChildren(...EDIT.map(([id, name]) => tool(id, name, () => { this.tab = this.tab === id && !wide.matches && !this.sub ? null : id; this.sub = null; this.picking = null; this.panel.scrollTop = 0; this.render(); this.redraw(); }, this.tab === id)));
       this.tabs.scrollLeft = old;
     }
+    const onPhoto = this.ready && this.sub === 'curve'; this.curveBox?.remove(); this.curveBox = null;
+    if (onPhoto) this.stage.append(this.curveBox = h('div', { class: 'curvebox', onpointerdown: (e) => e.stopPropagation() }, curveEditor(this, false)));
     const y = this.panel.scrollTop;
     this.panel.replaceChildren(...[this.ready ? this.content() : null].flat(4).filter(Boolean)); this.panel.scrollTop = y;
     for (const on of this.panel.querySelectorAll('.chips .on')) { // the chosen one stays in sight
@@ -361,12 +362,21 @@ export class Editor {
     if (this.mode === 'presets') return presetPanel(this);
     if (this.mode === 'crop') return this.cropPanel();
     if (this.mode === 'mask') return maskPanel(this);
-    const rows = (id) => PANELS[id].map((d) => slider(this, d));
-    if (this.tab === 'light') return [rows('light'), curveEditor(this)];
-    if (this.tab === 'detail') return [PANELS.detail.map((d) => slider(this, d, { done: () => d[0] === 'lensBlur' && this.render() })), this.s.lensBlur > 0 && h('div', { class: 'inline' }, h('button', { type: 'button', class: 'plain' + (this.picking === 'focus' ? ' lit' : ''), onclick: () => this.pick('focus') }, 'Tap to focus'))];
+    if (!this.tab) return null;
+    // the smaller sliders of a tool (Radius, Feather...) appear once the tool is in use
+    const rows = (id) => { let used = true, main; return PANELS[id].map((d) => {
+      if (!d[5]) { main = d[0]; const was = used = !!this.s[main]; return slider(this, d, { done: () => { if (!!this.s[d[0]] !== was && PANELS[id].some((x) => x[5])) this.render(); } }); }
+      return used && slider(this, d);
+    }); };
+    if (this.sub) {
+      const [, name, keys] = SUB[this.sub], reset = () => { const d = defaults(); for (const k of keys) this.s[k] = d[k]; this.commit(); this.render(); this.redraw(); };
+      return [h('div', { class: 'subhead' }, h('button', { type: 'button', class: 'textbtn dim', onclick: reset }, 'Reset'), h('b', {}, name), h('button', { type: 'button', class: 'textbtn', onclick: () => this.openSub(null) }, 'Done')),
+        this.sub === 'curve' ? h('p', { class: 'note center' }, 'Tap the line to add a point, drag it to change the light. Double-tap a point to remove it.') : this.sub === 'profile' ? profilePanel(this) : this.sub === 'mix' ? mixer(this) : grading(this)];
+    }
+    if (this.tab === 'light') return [!wide.matches && lightTools(this), rows('light'), wide.matches && curveEditor(this)];
+    if (this.tab === 'detail') return [rows('detail'), this.s.lensBlur > 0 && h('div', { class: 'inline' }, h('button', { type: 'button', class: 'plain' + (this.picking === 'focus' ? ' lit' : ''), onclick: () => this.pick('focus') }, 'Tap to focus'))];
     if (this.tab !== 'color') return rows(this.tab);
-    return [this.seg([['basic', 'Basic'], ['mix', 'Color Mix'], ['grade', 'Grading']], 'colorTab'),
-      this.colorTab === 'basic' ? [colorBase(this), rows('color')] : this.colorTab === 'mix' ? mixer(this) : grading(this)];
+    return [colorTools(this), rows('color')];
   }
   cropPanel() {
     const s = this.s, story = ['16:9', '9:16'], on = (a) => s.aspect === a || (!story.includes(a) && FLIP[a] === s.aspect && !!FLIP[a]); let start;

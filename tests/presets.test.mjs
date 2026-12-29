@@ -58,10 +58,10 @@ const fakeJpeg = (w, h, sof = 0xC0) => new Uint8Array([
 
 // Settings Adobe has no simple field for. They travel in our exact copy.
 const FULL = {
-  ...EDIT, profile: 'film', profileAmount: 60, lensBlur: 40, lensFocus: 70, lensRange: 30,
+  ...EDIT, profile: 'film', profileAmount: 60, lensBlur: 40, lensX: 0.25, lensY: 0.7, lensSize: 30,
   masks: [{ ...newMask('radial', [], { cx: 0.25, angle: 12 }), name: 'Face', invert: true, amount: 80, adj: { ...blankAdj(), exposure: 0.55, noise: 20 } },
-    { ...newMask('subject'), parts: [newPart('subject'), newPart('brush', 'subtract', { strokes: [{ size: 0.05, feather: 30, flow: 80, erase: false, pts: [[0.1, 0.2], [0.15, 0.25]] }] }),
-      newPart('color', 'intersect', { samples: [[10, 200, 30]] }), newPart('object', 'add', { box: [0.1, 0.1, 0.5, 0.6], points: [[0.2, 0.3, 1]] })] }],
+    { ...newMask('lum'), parts: [newPart('lum'), newPart('brush', 'subtract', { strokes: [{ size: 0.05, feather: 30, flow: 80, erase: false, pts: [[0.1, 0.2], [0.15, 0.25]] }] }),
+      newPart('color', 'intersect', { samples: [[10, 200, 30]] })] }],
 };
 
 test('FULL covers every setting', () => {
@@ -94,7 +94,7 @@ test('masks from files: junk is dropped, numbers stay in range', () => {
   const [m] = cleanMasks([{ name: 'A\u0000b', amount: 1e9, parts: [{ type: 'linear', op: 'subtract', x1: 'a', y1: -99 }, { type: 'brush', strokes: [{ size: -1, pts: [[0, 0], ['x', 1], [9, 9]] }, 3] }], adj: { exposure: 99, evil: 1 } }]);
   assert.equal(m.name, 'Ab'); assert.equal(m.amount, 200); assert.equal(m.parts[0].op, 'add'); assert.equal(m.parts[0].y1, -3); assert.equal(m.adj.exposure, 4); assert.ok(!('evil' in m.adj));
   assert.deepEqual(m.parts[1].strokes[0].pts, [[0, 0], [2, 2]]); assert.equal(m.parts[1].strokes[0].size, 0.001);
-  assert.equal(cleanMasks(Array(50).fill({ parts: [{ type: 'sky' }] })).length, MAX_MASKS);
+  assert.equal(cleanMasks(Array(50).fill({ parts: [{ type: 'lum' }] })).length, MAX_MASKS);
 });
 
 test('each setting alone round-trips exactly, as preset and as photo XMP', () => {

@@ -2,7 +2,8 @@
 import { Engine } from './engine/engine.js';
 import { cropForAspect, fitCrop } from './engine/geometry.js';
 import { defaults, merge, same, clone } from './settings.js';
-import { rastersFor, turnMasks } from './masks.js';
+import { cleanMasks, turnMasks, turnPoint } from './masks.js';
+import { inApp, saveToPhone, shareFromPhone } from './platform.js';
 import * as db from './store/db.js';
 
 export const app = { photos: [], presets: [], favorites: new Set(), clipboard: null, screens: {} };
@@ -10,7 +11,7 @@ export const app = { photos: [], presets: [], favorites: new Set(), clipboard: n
 export async function start() {
   const [photos, presets, fav] = await Promise.all([db.all('photos'), db.all('presets'), db.get('meta', 'favorites')]);
   app.photos = photos.sort((a, b) => b.added - a.added); app.presets = presets.sort((a, b) => b.added - a.added); app.favorites = new Set(fav || []);
-  for (const p of app.photos) p.settings = merge(defaults(), p.settings);
+  for (const p of app.photos) { p.settings = merge(defaults(), p.settings); p.settings.masks = cleanMasks(p.settings.masks); }
   try { app.clipboard = JSON.parse(localStorage.getItem('ezy-clip')); } catch { /* no saved clipboard */ }
 }
 export const isEdited = (p) => !same(p.settings, defaults());
@@ -18,14 +19,26 @@ export const savePhoto = (p) => db.put('photos', { ...p, url: undefined });
 export function setClipboard(partial) { app.clipboard = partial; try { localStorage.setItem('ezy-clip', JSON.stringify(partial)); } catch { /* private mode */ } }
 export const saveFavorites = () => db.put('meta', [...app.favorites], 'favorites');
 
-const LIMIT = 8192;
+/** Longest side that is edited: smaller on phones with little memory. */
+export const LIMIT = (navigator.deviceMemory || 8) < 6 ? 5000 : 8192;
 /** Reads a photo upright and in sRGB. long = optional smaller size. */
 export async function decode(blob, long = LIMIT) {
-  const opt = { imageOrientation: 'from-image', premultiplyAlpha: 'none' };
-  let b = await createImageBitmap(blob, opt);
+  let b;
+  try { b = await createImageBitmap(blob, { imageOrientation: 'from-image', premultiplyAlpha: 'none' }); }
+  catch (e) { if (!(e instanceof TypeError)) throw e; return decodeOld(blob, long); }
   const m = Math.max(b.width, b.height);
   if (m > long) { const k = long / m, w = Math.round(b.width * k), ht = Math.round(b.height * k); const s = await createImageBitmap(b, { resizeWidth: w, resizeHeight: ht, resizeQuality: 'high' }); b.close(); b = s; }
   return b;
+}
+/** Web engines before 2023 do not know 'from-image', and stretch a turned photo when it is made smaller. */
+async function decodeOld(blob, long) {
+  const img = new Image(), url = URL.createObjectURL(blob); img.src = url;
+  try {
+    await img.decode(); const k = Math.min(1, long / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    const b = await createImageBitmap(c, { premultiplyAlpha: 'none' }); c.width = c.height = 0; return b;
+  } finally { URL.revokeObjectURL(url); }
 }
 /** RGBA pixels of a photo, after quarter turns. */
 export function rawPixels(bitmap, rot90 = 0, long = 0) {
@@ -48,29 +61,10 @@ let queue = Promise.resolve();
 /** Runs background jobs one after the other, so they never share the engine. */
 export const inTurn = (job) => { const r = queue.then(job, job); queue = r.catch(() => {}); return r; };
 
-const making = new Map(); // so the editor and the thumbnail never ask for the same picture twice
-async function makeRaster(id, key, part, bitmap, onprogress) {
-  const ai = await import('./ai/ai.js'), say = (x) => onprogress?.(key, x); say({ stage: 'run' });
-  const r = key === 'subject' ? await ai.subjectMask(bitmap, say) : key === 'sky' ? await ai.skyMask(bitmap, say) : key === 'depth' ? await ai.depthMap(bitmap, say) : await ai.objectMask(bitmap, { box: part.box, points: part.points }, say);
-  if (key !== 'depth' && !r.data.some((v) => v > 24)) say({ stage: 'empty' });
-  const pic = { data: r.data, width: r.width, height: r.height }; await db.put('files', pic, id + '/' + key); return pic;
-}
-/** Gets the AI pictures that masks and Lens Blur need: from storage, or made now on this device. */
-export async function loadRasters(p, settings, bitmap, engine, { all = false, onprogress, current = () => true } = {}) {
-  for (const [key, part] of rastersFor(settings, all)) {
-    if (engine.rasters.has(key)) continue;
-    const id = p.id + '/' + key; let pic = await db.get('files', id);
-    if (!current()) return;
-    if (!pic) { if (!making.has(id)) making.set(id, makeRaster(p.id, key, part, bitmap, onprogress).finally(() => making.delete(id))); pic = await making.get(id); }
-    if (!current()) return;
-    engine.setRaster(key, pic);
-  }
-}
-
 export const refreshThumb = (p) => inTurn(async () => {
   const blob = await db.get('files', p.id); if (!blob) return;
   const b = await decode(blob, 900), e = background(); e.setImage(b);
-  try { await loadRasters(p, p.settings, b, e); } catch (x) { console.warn('AI mask', x); } finally { b.close(); }
+  b.close();
   p.thumb = await toBlob(e.thumb(p.settings, 420)); if (p.url) URL.revokeObjectURL(p.url); p.url = null; await savePhoto(p);
 });
 export const thumbUrl = (p) => p.url ??= p.thumb ? URL.createObjectURL(p.thumb) : '';
@@ -112,7 +106,7 @@ export async function addFiles(files, album) {
   return { added, failed, presets };
 }
 export async function removePhotos(list) {
-  for (const p of list) { await db.del('photos', p.id); await db.del('files', p.id); await db.delAll('files', p.id + '/'); if (p.url) URL.revokeObjectURL(p.url); }
+  for (const p of list) { await db.del('photos', p.id); await db.del('files', p.id); if (p.url) URL.revokeObjectURL(p.url); }
   app.photos = app.photos.filter((p) => !list.includes(p));
 }
 
@@ -131,6 +125,7 @@ export async function makeDng(p, bitmap, engine, { long = 0, settings = p.settin
   const { writeDng } = await import('./presets/dng.js');
   const px = rawPixels(bitmap, settings.rot90, long), small = engine.thumb(settings, 1280), jpg = new Uint8Array(await (await toBlob(small, 'image/jpeg', 0.88)).arrayBuffer());
   const s = { ...clone(settings), rot90: 0, masks: clone(turnMasks(settings.masks, settings.rot90, bitmap.width, bitmap.height)) };
+  [s.lensX, s.lensY] = turnPoint(s.lensX, s.lensY, settings.rot90);
   return new Blob([writeDng({ data: px.data, width: px.width, height: px.height, settings: s, name: p.name, previewJpeg: jpg, previewWidth: small.width, previewHeight: small.height })], { type: 'image/x-adobe-dng' });
 }
 
@@ -151,7 +146,10 @@ export async function restore(file, progress) {
 const MIME = { jpg: 'image/jpeg', png: 'image/png', dng: 'image/x-adobe-dng', xmp: 'application/rdf+xml', zip: 'application/zip' };
 export const fileOf = (blob, name, ext) => new File([blob], name.replace(/[\\/:*?"<>|]+/g, '-') + '.' + ext, { type: MIME[ext] });
 export function download(file) { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); }
-export const canShare = (files) => { try { return matchMedia('(pointer:coarse)').matches && !!navigator.canShare?.({ files }); } catch { return false; } };
-/** Hands files to the user: the phone's share screen, or a download. */
-export async function deliver(files, shared = canShare(files)) { if (shared) await navigator.share({ files }); else files.forEach(download); }
+export const canShare = (files) => { try { return inApp || matchMedia('(pointer:coarse)').matches && !!navigator.canShare?.({ files }); } catch { return false; } };
+/** Hands files to the user: the phone's share screen, its folders (in the app), or a download. Returns the place if known. */
+export async function deliver(files, shared = !inApp && canShare(files)) {
+  if (inApp) return shared ? shareFromPhone(files) : saveToPhone(files);
+  if (shared) await navigator.share({ files }); else files.forEach(download);
+}
 export { db };

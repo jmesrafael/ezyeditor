@@ -74,7 +74,7 @@ const OWN = [['glow', 'Glow'], ['fringe', 'Fringe'], ['rot90', 'Rot90'], ['aspec
 const RANGES = Object.fromEntries(SCALARS.map(([k, , lo, hi]) => [k, [lo, hi]]));
 Object.assign(RANGES, {
   temp: [-100, 100], tint: [-100, 100], glow: [-100, 100], fringe: [0, 100], angle: [-45, 45],
-  profileAmount: [0, 200], lensBlur: [0, 100], lensFocus: [0, 100], lensRange: [0, 100],
+  profileAmount: [0, 200], lensBlur: [0, 100], lensX: [0, 1], lensY: [0, 1], lensSize: [0, 100],
 });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));

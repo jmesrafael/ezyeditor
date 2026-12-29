@@ -1,6 +1,6 @@
 # ezyeditor
 
-Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It runs in the browser, on your own device: photos are never uploaded.
+Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It works offline, on your own device: photos are never uploaded.
 
 ## What works now
 
@@ -9,7 +9,7 @@ Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It r
 | **Crop** | Original, Custom, 1:1, 4:5, 3:2, 16:9, 9:16, Straighten, Rotate 90° |
 | **Geometry** | Auto, Level, Vertical, Full, Guided, and all manual sliders |
 | **Light** | Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Light Curve |
-| **Masking** | Subject, Sky, Background, Object, Brush, Linear Gradient, Radial Gradient, Color Range, Luminance Range, Depth Range; Add, Subtract, Intersect, Invert; 15 sliders per mask, up to 8 masks |
+| **Masking** | Brush, Linear Gradient, Radial Gradient, Color Range, Luminance Range; Add, Subtract, Intersect, Invert; 15 sliders per mask, up to 8 masks |
 | **Color** | 10 profiles; White Balance presets, Auto and picker; Temp, Tint, Vibrance, Saturation, Color Mix (8 colors), Color Grading |
 | **Effects** | Texture, Clarity, Dehaze, Glow, Vignette, Grain |
 | **Detail** | Sharpening, Noise Reduction, Color Noise Reduction, Lens Blur |
@@ -19,26 +19,21 @@ Photo editor for phone, tablet and desktop, laid out like Lightroom Mobile. It r
 | **Save** | JPG, PNG, DNG; sRGB; Original, Custom, Instagram and Facebook sizes; Smart compression; many photos at once |
 | **Library** | Albums, ratings, filters, select many, backup and restore (one `.zip`) |
 
-**Not included:** AI Denoise (the free networks tested were too slow or no better than Noise Reduction), automatic lens profiles (phones and most cameras already correct their JPG files; use the manual sliders in Optics) and camera RAW files. See [PLAN.md](PLAN.md).
+**Not included, to keep it light and offline:** AI tools, automatic lens profiles and camera RAW files.
+
+## Android app
+
+Download [`dist/ezyeditor.apk`](dist/ezyeditor.apk) on the phone and open it. Android asks once to allow installing from the browser or file app. The app has no internet permission. How it is built: [android/README.md](android/README.md).
+
+- **Tap a tool again** to close its sliders and see more of the photo.
+- **Double-tap a slider** to reset it. **Hold the photo** to see the original.
+- **Hold a photo in the library** to select several.
 
 ## Paste one edit to many photos
 
-1. Edit a photo, then **••• > Copy settings** and choose the groups.
-2. Go back to the library and tap **Select**.
+1. Edit a photo, then **⋮ > Copy settings** and choose the groups.
+2. Go back to the library and hold a photo, or tap the check icon.
 3. Choose the photos and tap **Paste edits**. **Undo** appears afterwards.
-
-## AI tools
-
-Subject, Sky, Background, Object, Depth Range and Lens Blur run on the device. Each network is downloaded once, on first use, from Hugging Face; after that it works offline. The photo itself is never sent.
-
-| Used for | Network | Licence | Download |
-|---|---|---|---|
-| Subject, Background | BiRefNet lite | MIT | 47 MB |
-| Sky | PP-MobileSeg base | Apache-2.0 | 24 MB |
-| Object | SlimSAM-77 | Apache-2.0 | 40 MB |
-| Depth, Lens Blur | Depth Anything V2 Small | Apache-2.0 | 27 MB |
-
-Files are pinned and checked in `js/ai/models.js`. Some training photos behind the subject and sky networks have their own terms; check this before selling the app.
 
 ## DNG
 
@@ -66,10 +61,10 @@ No build step and no packages to install; Node 20 or newer. To publish, import t
 | `js/ui` | Screens, panels, save sheet |
 | `js/save` | Resizing, compression, sRGB profile, social sizes |
 | `js/presets` | DNG and XMP reading and writing |
-| `js/ai` | Subject, sky, object and depth detection on the device |
 | `js/tools` | Automatic perspective, white balance |
+| `android` | Android app around the same files |
 | `js/store` | Photos and presets on the device |
-| `vendor` | MozJPEG, Oxipng, ONNX Runtime (licences inside) |
+| `vendor` | MozJPEG and Oxipng (licences inside) |
 
 ## Notices
 

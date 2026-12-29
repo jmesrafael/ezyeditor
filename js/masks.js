@@ -1,4 +1,4 @@
-// Masks: a mask is a list of parts (brush, gradients, ranges, subject...) that are
+// Masks: a mask is a list of parts (brush, gradients, ranges) that are
 // added, subtracted or intersected, plus its own sliders. All places are stored as
 // 0..1 coordinates of the original photo, so cropping never moves a mask.
 
@@ -15,17 +15,15 @@ export const MASK_SLIDERS = [
 export const blankAdj = () => Object.fromEntries(MASK_SLIDERS.map(([k]) => [k, 0]));
 
 export const KINDS = {
-  subject: 'Subject', background: 'Background', sky: 'Sky', object: 'Object', brush: 'Brush',
-  linear: 'Linear Gradient', radial: 'Radial Gradient', color: 'Color Range', lum: 'Luminance Range', depth: 'Depth Range',
+  brush: 'Brush', linear: 'Linear Gradient', radial: 'Radial Gradient', color: 'Color Range', lum: 'Luminance Range',
 };
 const START = {
-  subject: () => ({}), background: () => ({}), sky: () => ({}), object: () => ({ box: null, points: [] }),
   brush: () => ({ strokes: [] }),
   linear: () => ({ x1: 0.5, y1: 0.15, x2: 0.5, y2: 0.55 }),
   // rx and ry are in photo heights
   radial: () => ({ cx: 0.5, cy: 0.5, rx: 0.3, ry: 0.3, angle: 0, feather: 50 }),
   color: () => ({ samples: [], range: 50 }),
-  lum: () => ({ lo: 60, hi: 100, feather: 20 }), depth: () => ({ lo: 60, hi: 100, feather: 20 }),
+  lum: () => ({ lo: 60, hi: 100, feather: 20 }),
 };
 let n = 0;
 const newId = () => Date.now().toString(36) + (n++).toString(36) + Math.random().toString(36).slice(2, 5);
@@ -38,34 +36,17 @@ export function newMask(type, masks = [], extra = {}) {
 /** Masks that change something in the photo. */
 export const activeMasks = (masks) => (masks || []).filter((m) => m.on && m.parts.length && m.amount > 0 && Object.values(m.adj).some(Boolean));
 
-/** Name of the stored picture a part needs (made by the on-device AI), or null. */
-export function rasterKey(p) {
-  if (p.type === 'subject' || p.type === 'background') return 'subject';
-  if (p.type === 'sky' || p.type === 'depth') return p.type;
-  if (p.type === 'object' && (p.box || p.points.length)) return 'object:' + JSON.stringify([p.box, p.points]);
-  return null;
-}
-/** Every stored picture these settings need. `all` also counts masks without slider changes. */
-export function rastersFor(s, all = false) {
-  const out = new Map();
-  for (const m of all ? s.masks || [] : activeMasks(s.masks)) for (const p of m.parts) { const k = rasterKey(p); if (k) out.set(k, p); }
-  if (s.lensBlur > 0) out.set('depth', { type: 'depth' });
-  return out;
-}
-
+/** Where a place on the photo goes when the photo is turned by quarter turns. */
+export const turnPoint = (x, y, turns) => (turns === 1 ? [1 - y, x] : turns === 2 ? [1 - x, 1 - y] : turns === 3 ? [y, 1 - x] : [x, y]);
 /** Masks for a photo that was turned by quarter turns (the DNG stores the photo upright). */
 export function turnMasks(masks, turns, W, H) {
   turns = ((turns % 4) + 4) % 4; if (!turns) return masks;
-  const at = (x, y) => (turns === 1 ? [1 - y, x] : turns === 2 ? [1 - x, 1 - y] : [y, 1 - x]), k = turns & 1 ? H / W : 1;
+  const at = (x, y) => turnPoint(x, y, turns), k = turns & 1 ? H / W : 1;
   const part = (p) => {
     const o = { ...p };
     if (p.type === 'linear') { [o.x1, o.y1] = at(p.x1, p.y1); [o.x2, o.y2] = at(p.x2, p.y2); }
     if (p.type === 'radial') { [o.cx, o.cy] = at(p.cx, p.cy); o.rx = p.rx * k; o.ry = p.ry * k; o.angle = (p.angle + turns * 90) % 360; }
     if (p.type === 'brush') o.strokes = p.strokes.map((s) => ({ ...s, pts: s.pts.map(([x, y]) => at(x, y)) }));
-    if (p.type === 'object') {
-      o.points = p.points.map(([x, y, v]) => [...at(x, y), v]);
-      if (p.box) { const [a, b] = at(p.box[0], p.box[1]), [c, d] = at(p.box[2], p.box[3]); o.box = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; }
-    }
     return o;
   };
   return masks.map((m) => ({ ...m, parts: m.parts.map(part) }));
@@ -86,15 +67,11 @@ function cleanPart(p, first) {
       for (const k of ['cx', 'cy']) out[k] = num(p[k], -3, 4, d[k]);
       for (const k of ['rx', 'ry']) out[k] = num(p[k], 0.005, 6, d[k]);
       out.angle = num(p.angle, -360, 360, 0); out.feather = num(p.feather, 0, 100, 50); break;
-    case 'lum': case 'depth': out.lo = num(p.lo, 0, 100, 0); out.hi = Math.max(out.lo, num(p.hi, 0, 100, 100)); out.feather = num(p.feather, 0, 100, 20); break;
+    case 'lum': out.lo = num(p.lo, 0, 100, 0); out.hi = Math.max(out.lo, num(p.hi, 0, 100, 100)); out.feather = num(p.feather, 0, 100, 20); break;
     case 'color':
       out.range = num(p.range, 0, 100, 50);
       out.samples = (Array.isArray(p.samples) ? p.samples : []).slice(0, 5).filter((c) => Array.isArray(c) && c.length === 3 && c.every(Number.isFinite)).map((c) => c.map((v) => num(v, 0, 255)));
       break;
-    case 'object': {
-      const b = Array.isArray(p.box) && p.box.length === 4 && p.box.every(Number.isFinite) ? p.box.map((v) => num(v, 0, 1)) : null;
-      out.box = b; out.points = (Array.isArray(p.points) ? p.points : []).slice(0, 20).map((q) => { const a = pair(q, 0, 1); return a && [...a, q[2] ? 1 : 0]; }).filter(Boolean); break;
-    }
     case 'brush': {
       let left = 60000;
       out.strokes = (Array.isArray(p.strokes) ? p.strokes : []).slice(0, 2000).map((s) => {

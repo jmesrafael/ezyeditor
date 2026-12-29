@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.env
+.vercel/
+Thumbs.db
+.DS_Store
+
+# Local research: Adobe screenshots are not ours to publish
+images/
+LIGHTROOM-MOBILE-REFERENCE.md

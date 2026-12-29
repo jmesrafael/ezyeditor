@@ -48,16 +48,20 @@ let queue = Promise.resolve();
 /** Runs background jobs one after the other, so they never share the engine. */
 export const inTurn = (job) => { const r = queue.then(job, job); queue = r.catch(() => {}); return r; };
 
+const making = new Map(); // so the editor and the thumbnail never ask for the same picture twice
+async function makeRaster(id, key, part, bitmap, onprogress) {
+  const ai = await import('./ai/ai.js'), say = (x) => onprogress?.(key, x); say({ stage: 'run' });
+  const r = key === 'subject' ? await ai.subjectMask(bitmap, say) : key === 'sky' ? await ai.skyMask(bitmap, say) : key === 'depth' ? await ai.depthMap(bitmap, say) : await ai.objectMask(bitmap, { box: part.box, points: part.points }, say);
+  if (key !== 'depth' && !r.data.some((v) => v > 24)) say({ stage: 'empty' });
+  const pic = { data: r.data, width: r.width, height: r.height }; await db.put('files', pic, id + '/' + key); return pic;
+}
 /** Gets the AI pictures that masks and Lens Blur need: from storage, or made now on this device. */
 export async function loadRasters(p, settings, bitmap, engine, { all = false, onprogress, current = () => true } = {}) {
   for (const [key, part] of rastersFor(settings, all)) {
     if (engine.rasters.has(key)) continue;
-    let pic = await db.get('files', p.id + '/' + key);
-    if (!pic) {
-      const ai = await import('./ai/ai.js'), say = (x) => onprogress?.(key, x); say({ stage: 'run' });
-      const r = key === 'subject' ? await ai.subjectMask(bitmap, say) : key === 'sky' ? await ai.skyMask(bitmap, say) : key === 'depth' ? await ai.depthMap(bitmap, say) : await ai.objectMask(bitmap, { box: part.box, points: part.points }, say);
-      pic = { data: r.data, width: r.width, height: r.height }; await db.put('files', pic, p.id + '/' + key);
-    }
+    const id = p.id + '/' + key; let pic = await db.get('files', id);
+    if (!current()) return;
+    if (!pic) { if (!making.has(id)) making.set(id, makeRaster(p.id, key, part, bitmap, onprogress).finally(() => making.delete(id))); pic = await making.get(id); }
     if (!current()) return;
     engine.setRaster(key, pic);
   }

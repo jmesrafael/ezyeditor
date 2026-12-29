@@ -8,12 +8,12 @@ Builds the features in [FEATURE-LIST.md](FEATURE-LIST.md) as an app that looks a
 |---|---|
 | 0. Risk tests | Sliders work live. DNG passes checks in independent software; **the test in Lightroom itself is still open** |
 | 1. Shell and Light | Done |
-| 2. Crop and Color | Done, except white balance presets and picker, and color profiles |
+| 2. Crop and Color | Done |
 | 3. Save | Done |
-| 4. Presets and reuse | Done, except renaming versions |
-| 5. Effects, Detail, Optics | Done, except AI Denoise and automatic lens profiles |
-| 6. Masking and Lens Blur | Not started |
-| 7. Library and polish | Albums, ratings, batch paste and save, and offline use are done. Backup is open |
+| 4. Presets and reuse | Done |
+| 5. Effects, Detail, Optics | Done. AI Denoise and automatic lens profiles are left out, see README |
+| 6. Masking and Lens Blur | Done |
+| 7. Library and polish | Done |
 
 ## 1. What we build
 
@@ -86,9 +86,10 @@ Photo → Denoise → Optics → Geometry and Crop → White balance → Light �
 |---|---|---|
 | Small JPG | MozJPEG (`@jsquash/jpeg`) | Check at install |
 | Smaller PNG, no loss | Oxipng (`@jsquash/oxipng`) | Apache-2.0 |
-| Subject and Background masks | BiRefNet lite | MIT |
+| Subject and Background masks | BiRefNet lite, 8-bit | MIT |
 | Depth mask and Lens Blur | Depth Anything V2 **Small only** | Apache-2.0. The larger sizes are non-commercial |
-| Sky and Objects masks | Model still to choose | Must be checked first |
+| Sky masks | PP-MobileSeg base | Apache-2.0 |
+| Object masks | SlimSAM-77 | Apache-2.0 |
 | DNG export | Our own writer from Adobe's public DNG specification | Royalty-free; needs Adobe's notice in the code and documentation |
 
 Avoid RMBG-2.0 for background masks: its licence is non-commercial.

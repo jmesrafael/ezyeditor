@@ -51,7 +51,7 @@ export function range({ label, min, max, step, value, start, track, sub, begin, 
 export function slider(ed, [key, label, min, max, step, sub], hooks = {}) {
   return range({
     label, min, max, step, sub, value: ed.s[key], start: defaults()[key], track: TRACK[key], begin: hooks.begin,
-    live: (v) => { ed.s[key] = v; hooks.live?.(); ed.redraw(); }, done: () => ed.commit(),
+    live: (v) => { ed.s[key] = v; hooks.live?.(); ed.redraw(); }, done: () => { ed.commit(); hooks.done?.(); },
   });
 }
 

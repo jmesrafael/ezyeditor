@@ -3,6 +3,7 @@
 // it has its own small XML reader instead of DOMParser.
 import { COLORS, defaults, same } from '../settings.js';
 import { cleanMasks } from '../masks.js';
+import { masksToXmp } from './adobe-masks.js';
 import { PROFILES, withProfile } from '../profiles.js';
 
 const CRS = 'http://ns.adobe.com/camera-raw-settings/1.0/';
@@ -283,6 +284,7 @@ export function settingsToXmp(partialSettings, { name = '', forDng = false, grou
   if (crs.ToneCurvePV2012) {
     body += `   <crs:ToneCurvePV2012>\n    <rdf:Seq>\n${crs.ToneCurvePV2012.map((p) => `     <rdf:li>${p}</rdf:li>\n`).join('')}    </rdf:Seq>\n   </crs:ToneCurvePV2012>\n`;
   }
+  if (s.masks) body += masksToXmp(s.masks, { aspect: known ? width / height : 1.5, id: uuid, esc });
   const xml = `<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="ezyeditor">
  <rdf:RDF xmlns:rdf="${RDF}">
   <rdf:Description rdf:about=""

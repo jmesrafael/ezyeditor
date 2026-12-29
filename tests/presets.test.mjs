@@ -79,6 +79,16 @@ test('profiles: worked into the Adobe values, black and white stays black and wh
   assert.equal(s.profile, 'color'); assert.equal(s.contrast, 40); assert.equal(s.vibrance, 28);
 });
 
+test('masks Lightroom can hold are written its way, others only in our copy', () => {
+  const m = (type, x, adj, more) => ({ ...newMask(type, [], x), adj: { ...blankAdj(), ...adj }, ...more });
+  const masks = [m('linear', { x1: 0.1, y1: 0.2, x2: 0.3, y2: 0.4 }, { exposure: -2, hue: 90 }, { amount: 50, name: 'Sky "1"' }), m('radial', { cx: 0.5, cy: 0.5, rx: 0.3, ry: 0.2 }, { clarity: 40 }), m('lum', { lo: 60, hi: 90, feather: 20 }, { noise: 10 }), m('brush', {}, { exposure: 1 }), m('linear', {}, {})];
+  const x = settingsToXmp({ ...defaults(), masks }, { forDng: true, width: 3000, height: 2000 }), has = (t) => assert.ok(x.includes(t), t);
+  assert.equal(x.split('crs:What="Correction"').length - 1, 3);
+  has('crs:LocalExposure2012="-0.25"'); has('crs:LocalHue="0.25"'); has('crs:FullX="0.1"'); has('crs:ZeroY="0.4"'); has('crs:Left="0.3"'); has('crs:Top="0.3"'); has('crs:LumRange="0.500000 0.600000 0.900000 1.000000"'); has('crs:LocalLuminanceNoise="0.1"');
+  assert.deepEqual(xmpToSettings(x).settings.masks, masks); assert.equal(xmpToSettings(x).settings.exposure, 0);
+  assert.equal(xmpToSettings(adobeOnly(x)).settings.clarity, 0); // local values are not mistaken for global ones
+});
+
 test('masks from files: junk is dropped, numbers stay in range', () => {
   assert.deepEqual(cleanMasks('x'), []); assert.deepEqual(cleanMasks([null, 5, {}, { parts: [] }, { parts: [{ type: 'constructor' }] }]), []);
   const [m] = cleanMasks([{ name: 'A\u0000b', amount: 1e9, parts: [{ type: 'linear', op: 'subtract', x1: 'a', y1: -99 }, { type: 'brush', strokes: [{ size: -1, pts: [[0, 0], ['x', 1], [9, 9]] }, 3] }], adj: { exposure: 99, evil: 1 } }]);

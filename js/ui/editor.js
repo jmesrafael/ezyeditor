@@ -86,15 +86,16 @@ export class Editor {
     const photo = this.photo, bitmap = this.bitmap, wanted = () => [...rastersFor(this.s, true).keys()].filter((k) => !this.engine.rasters.has(k) && !this.failed.has(k));
     if (!this.ready || !wanted().length) return this.making || Promise.resolve();
     return this.making ??= (async () => {
-      let said = false;
+      let said = false, empty = '';
       try {
         while (this.photo === photo && wanted().length) await loadRasters(photo, this.s, bitmap, this.engine, { all: true, current: () => this.photo === photo, onprogress: (key, p) => {
+          if (this.photo !== photo) return;
+          if (p.stage === 'empty') { empty = { subject: 'No clear subject found. Try Object or Brush.', sky: 'No sky found in this photo.' }[key] || 'Nothing found there. Try a box around it.'; return; }
           said = true; const mb = (n) => (n / 1048576).toFixed(0);
           toast(p.stage === 'download' && p.total ? `Downloading the AI model, first time only: ${mb(p.loaded)} of ${mb(p.total)} MB` : AI_TEXT[key.split(':')[0]] + '…', 120000);
         } });
-        if (said) toast('Done', 900);
-      } catch (e) { console.error(e); wanted().forEach((k) => this.failed.add(k)); toast(e.message || 'The AI model could not run on this device.', 5000); } finally { this.making = null; }
-      if (this.photo === photo) this.redraw();
+        if (this.photo !== photo) return; if (empty) toast(empty, 4000); else if (said) toast('Done', 900);
+      } catch (e) { console.error(e); if (this.photo === photo) { wanted().forEach((k) => this.failed.add(k)); toast(e.message || 'The AI model could not run on this device.', 5000); } } finally { this.making = null; if (this.photo === photo) this.redraw(); else this.needs(); }
     })();
   }
   buttons() { this.undoB.disabled = this.at <= 0; this.redoB.disabled = this.at >= this.history.length - 1; }
@@ -362,7 +363,7 @@ export class Editor {
     if (this.mode === 'mask') return maskPanel(this);
     const rows = (id) => PANELS[id].map((d) => slider(this, d));
     if (this.tab === 'light') return [rows('light'), curveEditor(this)];
-    if (this.tab === 'detail') return [rows('detail'), this.s.lensBlur > 0 && h('div', { class: 'inline' }, h('button', { type: 'button', class: 'plain' + (this.picking === 'focus' ? ' lit' : ''), onclick: () => this.pick('focus') }, 'Tap to focus'))];
+    if (this.tab === 'detail') return [PANELS.detail.map((d) => slider(this, d, { done: () => d[0] === 'lensBlur' && this.render() })), this.s.lensBlur > 0 && h('div', { class: 'inline' }, h('button', { type: 'button', class: 'plain' + (this.picking === 'focus' ? ' lit' : ''), onclick: () => this.pick('focus') }, 'Tap to focus'))];
     if (this.tab !== 'color') return rows(this.tab);
     return [this.seg([['basic', 'Basic'], ['mix', 'Color Mix'], ['grade', 'Grading']], 'colorTab'),
       this.colorTab === 'basic' ? [colorBase(this), rows('color')] : this.colorTab === 'mix' ? mixer(this) : grading(this)];
